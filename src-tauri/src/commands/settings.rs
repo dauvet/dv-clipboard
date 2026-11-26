@@ -3,7 +3,7 @@ use crate::settings::manager::{load_settings, save_settings, AppSettings};
 use crate::storage::cleanup::enforce_limits;
 use crate::storage::database::Database;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 #[tauri::command]
 pub fn get_settings(db: State<Database>) -> Result<AppSettings, String> {
@@ -17,26 +17,34 @@ pub fn update_settings(
     db: State<Database>,
     new_settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    let old_hotkey = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        let old = load_settings(&conn).map_err(|e| e.to_string())?;
-        save_settings(&conn, &new_settings).map_err(|e| e.to_string())?;
-        let _ = enforce_limits(&conn, &new_settings);
-        old.hotkey
-    };
+    let old_hotkey = get_settings(db.clone())?.hotkey;
+    let old_shortcut = old_hotkey.parse::<Shortcut>().ok();
+    let new_shortcut = new_settings.hotkey.parse::<Shortcut>()
+        .map_err(|err| format!("Invalid shortcut: {err}"))?;
+    let shortcuts = app.global_shortcut();
+    let already_registered = old_shortcut.is_some_and(|old| {
+        old.id() == new_shortcut.id() && shortcuts.is_registered(old)
+    });
+    if !already_registered {
+        register_popup_hotkey(&app, &new_settings.hotkey)?;
+    }
 
-    if old_hotkey != new_settings.hotkey {
-        let _ = app.global_shortcut().unregister_all();
-        if let Err(err) = register_popup_hotkey(&app, &new_settings.hotkey) {
-            // Rollback to old hotkey if new hotkey failed to register
-            let _ = register_popup_hotkey(&app, &old_hotkey);
-            let mut rollback = new_settings;
-            rollback.hotkey = old_hotkey;
-            if let Ok(conn) = db.conn.lock() {
-                let _ = save_settings(&conn, &rollback);
-            }
-            return Err(err);
+    let saved = (|| {
+        let conn = db.conn.lock().map_err(|err| err.to_string())?;
+        save_settings(&conn, &new_settings).map_err(|err| err.to_string())?;
+        if let Err(err) = enforce_limits(&conn, &new_settings) {
+            log::warn!("Could not enforce clipboard history limits: {err}");
         }
+        Ok::<(), String>(())
+    })();
+    if let Err(err) = saved {
+        if !already_registered {
+            let _ = shortcuts.unregister(new_shortcut);
+        }
+        return Err(err);
+    }
+    if let Some(old) = old_shortcut.filter(|old| old.id() != new_shortcut.id()) {
+        let _ = shortcuts.unregister(old);
     }
 
     let _ = app.emit("settings-updated", &new_settings);

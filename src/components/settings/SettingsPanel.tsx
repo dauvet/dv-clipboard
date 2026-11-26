@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Check, Keyboard, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { formatHotkey, isWindows } from "../../lib/platform";
 import { api } from "../../lib/tauri";
 import type { AppSettings, PasteMode } from "../../lib/types";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -15,7 +16,7 @@ export const SettingsPanel: React.FC = () => {
 
   useEffect(() => {
     void fetchSettings();
-    void api.checkAccessibilityPermission().then(setHasAccessibility);
+    if (!isWindows) void api.checkAccessibilityPermission().then(setHasAccessibility);
   }, [fetchSettings]);
 
   useEffect(() => {
@@ -68,8 +69,8 @@ export const SettingsPanel: React.FC = () => {
       if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return;
 
       const parts: string[] = [];
-      if (e.metaKey) parts.push("CmdOrCtrl");
-      if (e.ctrlKey) parts.push("Control");
+      if (e.metaKey) parts.push(isWindows ? "Super" : "CmdOrCtrl");
+      if (e.ctrlKey) parts.push(isWindows ? "CmdOrCtrl" : "Control");
       if (e.altKey) parts.push("Alt");
       if (e.shiftKey) parts.push("Shift");
 
@@ -149,40 +150,41 @@ export const SettingsPanel: React.FC = () => {
             {saveError}
           </div>
         )}
-        {/* Accessibility Status (macOS) */}
-        <div
-          className={`flex items-center justify-between p-3.5 rounded-xl border text-xs ${
-            hasAccessibility
-              ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300"
-              : "bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300"
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            {hasAccessibility ? (
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-            ) : (
-              <ShieldAlert className="w-4 h-4 shrink-0" />
-            )}
-            <div>
-              <p className="font-medium">
-                {hasAccessibility
-                  ? "macOS Accessibility Permission Granted"
-                  : "macOS Accessibility Permission Required"}
-              </p>
-              <p className="opacity-80 mt-0.5">
-                {hasAccessibility
-                  ? "Auto-paste (Cmd+V simulation) is active."
-                  : "Enable DV-Clipboard in System Settings > Privacy & Security > Accessibility for auto-paste."}
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => void api.checkAccessibilityPermission().then(setHasAccessibility)}
-            className="px-2.5 py-1 rounded-md bg-white/60 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-800 font-medium"
+        {!isWindows && (
+          <div
+            className={`flex items-center justify-between p-3.5 rounded-xl border text-xs ${
+              hasAccessibility
+                ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300"
+                : "bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300"
+            }`}
           >
-            Recheck
-          </button>
-        </div>
+            <div className="flex items-center gap-2.5">
+              {hasAccessibility ? (
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+              )}
+              <div>
+                <p className="font-medium">
+                  {hasAccessibility
+                    ? "macOS Accessibility Permission Granted"
+                    : "macOS Accessibility Permission Required"}
+                </p>
+                <p className="opacity-80 mt-0.5">
+                  {hasAccessibility
+                    ? "Auto-paste (Cmd+V simulation) is active."
+                    : "Enable DV-Clipboard in System Settings > Privacy & Security > Accessibility for auto-paste."}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => void api.checkAccessibilityPermission().then(setHasAccessibility)}
+              className="px-2.5 py-1 rounded-md bg-white/60 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-800 font-medium"
+            >
+              Recheck
+            </button>
+          </div>
+        )}
 
         {/* Shortcut & Behavior */}
         <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
@@ -208,7 +210,7 @@ export const SettingsPanel: React.FC = () => {
               }`}
             >
               <Keyboard className="w-3.5 h-3.5" />
-              {recordingKey ? "Press shortcut (Esc to cancel)..." : draft.hotkey}
+              {recordingKey ? "Press shortcut (Esc to cancel)..." : formatHotkey(draft.hotkey)}
             </button>
           </div>
 
@@ -304,15 +306,15 @@ export const SettingsPanel: React.FC = () => {
           </div>
 
           <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-            <p className="text-sm font-medium mb-1">Ignored Apps (Bundle IDs)</p>
+            <p className="text-sm font-medium mb-1">{isWindows ? "Ignored Apps (Executable Names)" : "Ignored Apps (Bundle IDs)"}</p>
             <p className="text-xs text-slate-500 mb-2">
-              Comma-separated bundle IDs (e.g. com.1password.1password, com.bitwarden.desktop)
+              {isWindows ? "Comma-separated executable names (e.g. KeePass.exe, Bitwarden.exe)" : "Comma-separated bundle IDs (e.g. com.1password.1password, com.bitwarden.desktop)"}
             </p>
             <input
               type="text"
               value={ignoredInput}
               onChange={(e) => setIgnoredInput(e.target.value)}
-              placeholder="com.1password.1password"
+              placeholder={isWindows ? "KeePass.exe" : "com.1password.1password"}
               className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
             />
           </div>

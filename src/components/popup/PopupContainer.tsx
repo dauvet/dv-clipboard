@@ -8,6 +8,7 @@ import {
   Settings,
   X,
 } from "lucide-react";
+import { defaultHotkey, formatHotkey, isWindows, primaryModifier } from "../../lib/platform";
 import { api } from "../../lib/tauri";
 import type { ActionInfo, ContentType } from "../../lib/types";
 import { useClipboardStore } from "../../stores/clipboardStore";
@@ -25,7 +26,8 @@ const NO_ACTIONS: ActionInfo[] = [];
 export const PopupContainer: React.FC = () => {
   const {
     records,
-    totalCount,
+    hasMore,
+    loading,
     searchQuery,
     filterType,
     selectedIndex,
@@ -36,6 +38,7 @@ export const PopupContainer: React.FC = () => {
     setSelectedIndex,
     fetchRecords,
     fetchActions,
+    fetchMore,
     togglePin,
     deleteRecord,
     selectRecord,
@@ -46,6 +49,7 @@ export const PopupContainer: React.FC = () => {
   const { settings, fetchSettings } = useSettingsStore();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const focusedRef = useRef(false);
 
   // Initial load + event subscriptions
   useEffect(() => {
@@ -54,7 +58,7 @@ export const PopupContainer: React.FC = () => {
     void fetchActions();
 
     const unlistenClipboard = listen("clipboard-updated", () => {
-      void fetchRecords();
+      if (focusedRef.current) void fetchRecords();
     });
 
     const unlistenSettings = listen("settings-updated", () => {
@@ -63,6 +67,7 @@ export const PopupContainer: React.FC = () => {
 
     const appWindow = getCurrentWebviewWindow();
     const unlistenFocus = appWindow.onFocusChanged(({ payload: focused }) => {
+      focusedRef.current = focused;
       if (focused) {
         setTimeout(() => {
           searchInputRef.current?.focus();
@@ -83,6 +88,8 @@ export const PopupContainer: React.FC = () => {
 
   // Keyboard navigation
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+
     if (e.key === "Escape") {
       e.preventDefault();
       if (searchQuery) {
@@ -96,6 +103,10 @@ export const PopupContainer: React.FC = () => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (records.length === 0) return;
+      if (e.key === "ArrowDown" && selectedIndex === records.length - 1 && hasMore) {
+        void fetchMore();
+        return;
+      }
 
       const next = e.key === "ArrowDown"
         ? Math.min(records.length - 1, selectedIndex + 1)
@@ -112,9 +123,9 @@ export const PopupContainer: React.FC = () => {
     if (!current) return;
 
     if (e.key === "Enter") {
+      if (e.target instanceof HTMLButtonElement || e.repeat) return;
       e.preventDefault();
-      // Option/Alt+Enter or Cmd+Enter forces copy-only when in paste mode
-      const forceCopyOnly = e.altKey || e.metaKey ? true : undefined;
+      const forceCopyOnly = e.altKey || (isWindows ? e.ctrlKey : e.metaKey) ? true : undefined;
       void selectRecord(current.id, forceCopyOnly);
       return;
     }
@@ -125,7 +136,8 @@ export const PopupContainer: React.FC = () => {
       return;
     }
 
-    if ((e.metaKey || e.ctrlKey) && e.key === "Backspace") {
+    const deleteShortcut = isWindows ? e.ctrlKey && e.shiftKey : e.metaKey || e.ctrlKey;
+    if (deleteShortcut && e.key === "Backspace") {
       e.preventDefault();
       void deleteRecord(current.id);
     }
@@ -136,7 +148,9 @@ export const PopupContainer: React.FC = () => {
   return (
     <div
       onKeyDown={handleKeyDown}
-      className="h-screen w-screen flex flex-col rounded-xl overflow-hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xl text-slate-900 dark:text-slate-100"
+      className={`h-screen w-screen flex flex-col overflow-hidden border border-slate-200/80 dark:border-slate-700/80 text-slate-900 dark:text-slate-100 ${
+        isWindows ? "bg-white dark:bg-slate-900 [font-family:'Segoe_UI',sans-serif]" : "rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl shadow-2xl"
+      }`}
     >
       {/* Search Header */}
       <div className="flex items-center gap-2 px-3 py-2.5 border-b border-slate-200/80 dark:border-slate-800">
@@ -146,12 +160,14 @@ export const PopupContainer: React.FC = () => {
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
+          aria-label="Search clipboard history"
           placeholder="Search clipboard history..."
           autoFocus
           className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
         {searchQuery && (
           <button
+            aria-label="Clear search"
             onClick={() => setSearchQuery("")}
             className="p-0.5 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
           >
@@ -173,6 +189,7 @@ export const PopupContainer: React.FC = () => {
           {FILTER_TABS.map((tab) => (
             <button
               key={tab.value}
+              aria-pressed={filterType === tab.value}
               onClick={() => setFilterType(tab.value)}
               className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
                 filterType === tab.value
@@ -185,18 +202,18 @@ export const PopupContainer: React.FC = () => {
           ))}
         </div>
         <span className="text-[11px] text-slate-400 dark:text-slate-500">
-          {totalCount} items
+          {records.length}{hasMore ? "+" : ""} items
         </span>
       </div>
 
       {/* Error Banner */}
       {error && (
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs border-b border-amber-500/20">
-          <div className="flex items-center gap-1.5 truncate">
+        <div role="status" className="flex items-center justify-between gap-2 px-3 py-1.5 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs border-b border-amber-500/20">
+          <div className="flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{error}</span>
+            <span>{error}</span>
           </div>
-          <button onClick={clearError} className="shrink-0 hover:opacity-75">
+          <button aria-label="Dismiss error" onClick={clearError} className="shrink-0 hover:opacity-75">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -208,11 +225,11 @@ export const PopupContainer: React.FC = () => {
           <div className="h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-500 p-6 text-center">
             <Clipboard className="w-10 h-10 mb-2 opacity-40" />
             <p className="text-sm font-medium">
-              {searchQuery ? "No matching records" : "Clipboard history is empty"}
+              {loading ? "Loading history…" : searchQuery || filterType !== "all" ? "No matching items" : "Clipboard history is empty"}
             </p>
-            <p className="text-xs mt-1 opacity-75">
-              Copy text, images, or files to see them here
-            </p>
+            {!loading && !searchQuery && filterType === "all" && (
+              <p className="text-xs mt-1 opacity-75">Copy text, images, or files to see them here</p>
+            )}
           </div>
         ) : (
           <div ref={listRef} className="h-full overflow-y-auto overscroll-y-none py-1">
@@ -232,13 +249,25 @@ export const PopupContainer: React.FC = () => {
                 onExecuteAction={executeAction}
               />
             ))}
+            {hasMore && (
+              <div className="flex justify-center p-2">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void fetchMore()}
+                  className="rounded-md px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 dark:text-indigo-300 dark:hover:bg-slate-800"
+                >
+                  {loading ? "Loading…" : "Load more"}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* Footer Shortcut Bar */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 text-[11px] text-slate-500 dark:text-slate-400">
-        <div className="flex items-center gap-3">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span>
             <kbd className="px-1 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 font-mono text-[10px]">
               ↵
@@ -247,25 +276,25 @@ export const PopupContainer: React.FC = () => {
           </span>
           <span>
             <kbd className="px-1 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 font-mono text-[10px]">
-              ⌘↵
+              {primaryModifier}↵
             </kbd>{" "}
-            Copy
+            {records[selectedIndex]?.contentType === "file" ? "Copy path" : "Copy"}
           </span>
           <span>
             <kbd className="px-1 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 font-mono text-[10px]">
-              ⌘P
+              {primaryModifier}P
             </kbd>{" "}
             Pin
           </span>
           <span>
             <kbd className="px-1 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 font-mono text-[10px]">
-              ⌘⌫
+              {isWindows ? "Ctrl+Shift+⌫" : "⌘⌫"}
             </kbd>{" "}
             Del
           </span>
         </div>
-        <span className="font-mono text-[10px] opacity-75">
-          {settings?.hotkey ?? "CmdOrCtrl+Shift+V"}
+        <span className="shrink-0 font-mono text-[10px] opacity-75">
+          {formatHotkey(settings?.hotkey ?? defaultHotkey)}
         </span>
       </div>
     </div>

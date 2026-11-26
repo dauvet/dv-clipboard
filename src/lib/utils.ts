@@ -20,6 +20,7 @@ export function formatBytes(bytes: number): string {
 
 export function formatAppName(bundleId: string | null): string | null {
   if (!bundleId) return null;
+  if (/\.exe$/i.test(bundleId)) return bundleId.slice(0, -4);
   const parts = bundleId.split(".");
   return parts[parts.length - 1] || bundleId;
 }

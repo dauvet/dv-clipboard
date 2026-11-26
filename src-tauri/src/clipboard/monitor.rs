@@ -8,34 +8,53 @@ use crate::storage::repository::upsert_record;
 use arboard::Clipboard;
 use image::{ImageBuffer, ImageEncoder, Rgba};
 use std::io::Cursor;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Flag used to ignore self-initiated clipboard writes (when user selects an item to paste/copy).
-pub struct ClipboardIgnoreFlag(pub Arc<AtomicBool>);
+/// Last clipboard sequence written by this app, guarded across clipboard writes.
+pub struct ClipboardIgnoreFlag(pub Arc<Mutex<Option<i64>>>);
 
-pub fn start_clipboard_monitor(app_handle: AppHandle, ignore_next: Arc<AtomicBool>) {
+pub fn start_clipboard_monitor(app_handle: AppHandle, own_write: Arc<Mutex<Option<i64>>>) {
     std::thread::spawn(move || {
         let bridge = create_platform_bridge();
+        #[cfg(target_os = "windows")]
+        let mut listener = match crate::platform::windows::ClipboardListener::new() {
+            Ok(listener) => Some(listener),
+            Err(err) => {
+                log::warn!("Clipboard listener unavailable: {err}");
+                None
+            }
+        };
         let mut last_change_count = bridge.get_clipboard_change_count();
         let mut last_fallback_hash: Option<String> = None;
 
         loop {
+            #[cfg(target_os = "macos")]
             std::thread::sleep(Duration::from_millis(450));
+            #[cfg(target_os = "windows")]
+            if let Some(active_listener) = &listener {
+                if !active_listener.wait() {
+                    listener = None;
+                    continue;
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(150));
+            }
 
-            // Check OS-level change count if supported (zero overhead when unchanged)
+            let Ok(mut own_write) = own_write.lock() else {
+                continue;
+            };
             if let Some(current_count) = bridge.get_clipboard_change_count() {
                 if Some(current_count) == last_change_count {
                     continue;
                 }
                 last_change_count = Some(current_count);
+                if own_write.take() == Some(current_count) {
+                    continue;
+                }
             }
-
-            if ignore_next.swap(false, Ordering::SeqCst) {
-                continue;
-            }
+            drop(own_write);
 
             if bridge.is_sensitive_clipboard() {
                 continue;
@@ -53,7 +72,13 @@ pub fn start_clipboard_monitor(app_handle: AppHandle, ignore_next: Arc<AtomicBoo
             };
 
             if let Some(ref app_id) = active_app {
-                if settings.ignored_apps.iter().any(|ignored| ignored == app_id) {
+                if settings.ignored_apps.iter().any(|ignored| {
+                    if cfg!(target_os = "windows") {
+                        ignored.eq_ignore_ascii_case(app_id)
+                    } else {
+                        ignored == app_id
+                    }
+                }) {
                     continue;
                 }
             }

@@ -107,7 +107,7 @@ pub fn get_records(
     }
 
     sql.push_str(&format!(
-        " ORDER BY is_pinned DESC, COALESCE(pin_order, 0) ASC, updated_at DESC LIMIT ?{} OFFSET ?{}",
+        " ORDER BY is_pinned DESC, COALESCE(pin_order, 0) ASC, updated_at DESC, id DESC LIMIT ?{} OFFSET ?{}",
         idx,
         idx + 1
     ));

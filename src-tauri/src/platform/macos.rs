@@ -92,7 +92,7 @@ impl PlatformBridge for MacOSBridge {
         paths
     }
 
-    fn write_file_path(&self, path: &str) -> Result<(), String> {
+    fn write_file_path(&self, path: &str, _app: &tauri::AppHandle) -> Result<(), String> {
         let item = file_pasteboard_item(path)?;
         let objects = NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]);
         let pasteboard = NSPasteboard::generalPasteboard();
@@ -124,20 +124,18 @@ impl PlatformBridge for MacOSBridge {
     }
 
     #[allow(deprecated)]
-    fn restore_frontmost_app(&self) {
-        let pid = PREVIOUS_APP_PID.load(Ordering::SeqCst);
-        if pid <= 0 {
-            return;
-        }
-        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
-            app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
-        }
-    }
-
     fn simulate_paste(&self) -> Result<(), String> {
         if !self.has_accessibility_permission() {
             return Err("Accessibility permission is required to paste automatically. Please grant access in System Settings > Privacy & Security > Accessibility.".to_string());
         }
+
+        let pid = PREVIOUS_APP_PID.load(Ordering::SeqCst);
+        if pid > 0 {
+            if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+                app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
 
         let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
             .map_err(|_| "Failed to create CGEventSource".to_string())?;

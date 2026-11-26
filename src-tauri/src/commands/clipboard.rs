@@ -6,7 +6,6 @@ use crate::storage::database::Database;
 use crate::storage::repository;
 use arboard::{Clipboard, ImageData};
 use std::borrow::Cow;
-use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
@@ -80,13 +79,19 @@ pub fn clear_history(
 }
 
 #[tauri::command]
-pub fn select_record(
+pub async fn select_record(
     app: AppHandle,
-    db: State<Database>,
-    ignore_flag: State<ClipboardIgnoreFlag>,
     id: i64,
     force_copy_only: Option<bool>,
 ) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || select_record_blocking(app, id, force_copy_only))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+fn select_record_blocking(app: AppHandle, id: i64, force_copy_only: Option<bool>) -> Result<(), String> {
+    let db = app.state::<Database>();
+    let ignore_flag = app.state::<ClipboardIgnoreFlag>();
     let (record, settings) = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         let record = repository::get_record_by_id(&conn, id)
@@ -102,55 +107,74 @@ pub fn select_record(
         None => matches!(settings.paste_mode, PasteMode::Paste),
     };
 
-    // Prevent monitor from re-recording our own write
-    ignore_flag.0.store(true, Ordering::SeqCst);
-
     let bridge = create_platform_bridge();
-
-    match record.content_type {
-        ContentType::Text => {
-            let text = record.content_text.unwrap_or_default();
-            let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
-            cb.set_text(text).map_err(|e| e.to_string())?;
-        }
-        ContentType::Image => {
-            let path = record
-                .content_image_path
-                .ok_or_else(|| "Image path missing".to_string())?;
-            let img = image::open(&path).map_err(|e| format!("Failed to open image: {}", e))?;
-            let rgba = img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
-            cb.set_image(ImageData {
-                width: w as usize,
-                height: h as usize,
-                bytes: Cow::Owned(rgba.into_raw()),
-            })
-            .map_err(|e| e.to_string())?;
-        }
-        ContentType::File => {
-            let path = record
-                .content_file_path
-                .ok_or_else(|| "File path missing".to_string())?;
-            if should_paste {
-                bridge.write_file_path(&path)?;
-            } else {
-                let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
-                cb.set_text(path).map_err(|e| e.to_string())?;
+    {
+        let mut own_write = ignore_flag.0.lock().map_err(|err| err.to_string())?;
+        let previous_sequence = bridge.get_clipboard_change_count();
+        let result = (|| {
+            match record.content_type {
+                ContentType::Text => {
+                    let text = record.content_text.unwrap_or_default();
+                    let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
+                    cb.set_text(text).map_err(|e| e.to_string())?;
+                }
+                ContentType::Image => {
+                    let path = record
+                        .content_image_path
+                        .ok_or_else(|| "Image path missing".to_string())?;
+                    let img = image::open(&path).map_err(|e| format!("Failed to open image: {}", e))?;
+                    let rgba = img.to_rgba8();
+                    let (w, h) = rgba.dimensions();
+                    let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
+                    cb.set_image(ImageData {
+                        width: w as usize,
+                        height: h as usize,
+                        bytes: Cow::Owned(rgba.into_raw()),
+                    })
+                    .map_err(|e| e.to_string())?;
+                }
+                ContentType::File => {
+                    let path = record
+                        .content_file_path
+                        .ok_or_else(|| "File path missing".to_string())?;
+                    if should_paste {
+                        bridge.write_file_path(&path, &app)?;
+                    } else {
+                        let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
+                        cb.set_text(path).map_err(|e| e.to_string())?;
+                    }
+                }
             }
+            Ok::<(), String>(())
+        })();
+        let current_sequence = bridge.get_clipboard_change_count();
+        if current_sequence != previous_sequence {
+            *own_write = current_sequence;
         }
+        result?;
     }
 
-    // Hide the popup window and restore focus to the previous active application
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.hide();
+    let popup = app.get_webview_window("main");
+    // On Windows, restoring focus is more reliable while our popup owns it.
+    if cfg!(target_os = "macos") || !should_paste {
+        if let Some(win) = &popup {
+            let _ = win.hide();
+        }
     }
 
     if should_paste {
-        bridge.restore_frontmost_app();
-        // Wait for macOS to finish activating the target app before posting Cmd+V
-        std::thread::sleep(std::time::Duration::from_millis(120));
-        bridge.simulate_paste()?;
+        if let Err(err) = bridge.simulate_paste() {
+            if let Some(win) = popup {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            return Err(err);
+        }
+        if cfg!(target_os = "windows") {
+            if let Some(win) = popup {
+                let _ = win.hide();
+            }
+        }
     }
 
     Ok(())

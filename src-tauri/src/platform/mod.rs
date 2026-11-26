@@ -15,7 +15,7 @@ pub trait PlatformBridge: Send + Sync {
     fn read_file_paths(&self) -> Vec<String>;
 
     /// Writes a file path back to the OS pasteboard.
-    fn write_file_path(&self, path: &str) -> Result<(), String>;
+    fn write_file_path(&self, path: &str, app: &tauri::AppHandle) -> Result<(), String>;
 
     /// Returns the bundle ID / process name of the currently active frontmost application.
     fn get_active_app_id(&self) -> Option<String>;
@@ -23,10 +23,7 @@ pub trait PlatformBridge: Send + Sync {
     /// Captures the currently active frontmost application (if not self) before showing popup.
     fn capture_frontmost_app(&self);
 
-    /// Re-activates the previously captured frontmost application before pasting.
-    fn restore_frontmost_app(&self);
-
-    /// Simulates a system paste keystroke (Cmd+V on macOS, Ctrl+V on Windows).
+    /// Restores the captured application and sends the system paste keystroke.
     fn simulate_paste(&self) -> Result<(), String>;
 
     /// Checks whether accessibility permissions are granted (macOS only; always true on Windows).

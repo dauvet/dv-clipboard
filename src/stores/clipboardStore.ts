@@ -4,7 +4,7 @@ import type { ActionInfo, ClipboardRecord, ContentType } from "../lib/types";
 
 interface ClipboardState {
   records: ClipboardRecord[];
-  totalCount: number;
+  hasMore: boolean;
   searchQuery: string;
   filterType: ContentType | "all";
   selectedIndex: number;
@@ -16,6 +16,7 @@ interface ClipboardState {
   setFilterType: (type: ContentType | "all") => void;
   setSelectedIndex: (index: number) => void;
   fetchRecords: () => Promise<void>;
+  fetchMore: () => Promise<void>;
   fetchActions: () => Promise<void>;
   togglePin: (id: number) => Promise<void>;
   deleteRecord: (id: number) => Promise<void>;
@@ -24,9 +25,14 @@ interface ClipboardState {
   clearError: () => void;
 }
 
+const PAGE_SIZE = 60;
+let latestRequest = 0;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+let selecting = false;
+
 export const useClipboardStore = create<ClipboardState>((set, get) => ({
   records: [],
-  totalCount: 0,
+  hasMore: false,
   searchQuery: "",
   filterType: "all",
   selectedIndex: 0,
@@ -35,36 +41,69 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
   error: null,
 
   setSearchQuery: (searchQuery) => {
-    set({ searchQuery, selectedIndex: 0 });
-    void get().fetchRecords();
+    latestRequest += 1;
+    clearTimeout(searchTimer);
+    set({ searchQuery, records: [], hasMore: false, selectedIndex: 0, loading: true });
+    searchTimer = setTimeout(() => void get().fetchRecords(), 100);
   },
 
   setFilterType: (filterType) => {
-    set({ filterType, selectedIndex: 0 });
+    set({ filterType, records: [], hasMore: false, selectedIndex: 0 });
     void get().fetchRecords();
   },
 
   setSelectedIndex: (selectedIndex) => set({ selectedIndex }),
 
   fetchRecords: async () => {
-    const { searchQuery, filterType } = get();
+    clearTimeout(searchTimer);
+    const request = ++latestRequest;
+    const { searchQuery, filterType, records } = get();
+    const limit = Math.max(PAGE_SIZE, records.length);
+    set({ loading: true });
     try {
-      const [records, totalCount] = await Promise.all([
-        api.getRecords({
-          query: searchQuery || undefined,
-          contentType: filterType === "all" ? undefined : filterType,
-          limit: 300,
-          offset: 0,
-        }),
-        api.getRecordsCount(),
-      ]);
-      set((state) => ({
-        records,
-        totalCount,
-        selectedIndex: Math.min(state.selectedIndex, Math.max(0, records.length - 1)),
-      }));
+      const result = await api.getRecords({
+        query: searchQuery || undefined,
+        contentType: filterType === "all" ? undefined : filterType,
+        limit: limit + 1,
+      });
+      if (request !== latestRequest) return;
+      const next = result.slice(0, limit);
+      set((state) => {
+        const selectedId = state.records[state.selectedIndex]?.id;
+        const selected = next.findIndex((record) => record.id === selectedId);
+        return {
+          records: next,
+          hasMore: result.length > limit,
+          selectedIndex: selected >= 0 ? selected : Math.min(state.selectedIndex, Math.max(0, next.length - 1)),
+          loading: false,
+        };
+      });
     } catch (err) {
-      set({ error: String(err) });
+      if (request === latestRequest) set({ error: String(err), loading: false });
+    }
+  },
+
+  fetchMore: async () => {
+    const { records, hasMore, loading, searchQuery, filterType } = get();
+    if (!hasMore || loading) return;
+    const request = ++latestRequest;
+    set({ loading: true });
+    try {
+      const page = await api.getRecords({
+        query: searchQuery || undefined,
+        contentType: filterType === "all" ? undefined : filterType,
+        offset: records.length,
+        limit: PAGE_SIZE + 1,
+      });
+      if (request !== latestRequest) return;
+      const existing = new Set(records.map((record) => record.id));
+      set({
+        records: [...records, ...page.slice(0, PAGE_SIZE).filter((record) => !existing.has(record.id))],
+        hasMore: page.length > PAGE_SIZE,
+        loading: false,
+      });
+    } catch (err) {
+      if (request === latestRequest) set({ error: String(err), loading: false });
     }
   },
 
@@ -88,20 +127,31 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
   },
 
   togglePin: async (id) => {
-    await api.togglePin(id);
-    await get().fetchRecords();
+    try {
+      await api.togglePin(id);
+    } catch (err) {
+      set({ error: String(err) });
+    }
   },
 
   deleteRecord: async (id) => {
-    await api.deleteRecord(id);
-    await get().fetchRecords();
+    try {
+      await api.deleteRecord(id);
+    } catch (err) {
+      set({ error: String(err) });
+    }
   },
 
   selectRecord: async (id, forceCopyOnly) => {
+    if (selecting) return;
+    selecting = true;
+    set({ error: null });
     try {
       await api.selectRecord(id, forceCopyOnly);
     } catch (err) {
       set({ error: String(err) });
+    } finally {
+      selecting = false;
     }
   },
 

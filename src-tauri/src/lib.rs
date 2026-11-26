@@ -11,7 +11,6 @@ use actions::registry::ActionRegistry;
 use clipboard::monitor::{start_clipboard_monitor, ClipboardIgnoreFlag};
 use commands::actions::ActionRegistryState;
 use settings::manager::load_settings;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use storage::cleanup::enforce_limits;
@@ -36,14 +35,13 @@ pub fn compute_popup_position(
     scale_factor: f64,
 ) -> (f64, f64) {
     let margin = 10.0 * scale_factor;
-    let top_margin = 34.0 * scale_factor; // Account for macOS menu bar
     let offset = 12.0 * scale_factor;
 
     let min_x = mon_x + margin;
     let max_x = (mon_x + mon_width - win_width - margin).max(min_x);
     let target_x = (cursor_x - win_width / 2.0).clamp(min_x, max_x);
 
-    let min_y = mon_y + top_margin;
+    let min_y = mon_y + margin;
     let max_y = (mon_y + mon_height - win_height - margin).max(min_y);
 
     let below_y = cursor_y + offset;
@@ -92,8 +90,9 @@ pub fn toggle_popup_at_cursor(app: &AppHandle) {
             .or_else(|| window.primary_monitor().ok().flatten());
 
         if let Some(monitor) = target_monitor {
-            let mon_pos = monitor.position();
-            let mon_size = monitor.size();
+            let work_area = monitor.work_area();
+            let mon_pos = work_area.position;
+            let mon_size = work_area.size;
             let target_scale = monitor.scale_factor();
 
             // Convert current window size to logical, then scale to target monitor's DPI
@@ -104,11 +103,21 @@ pub fn toggle_popup_at_cursor(app: &AppHandle) {
             let logical_w = outer.width as f64 / current_scale;
             let logical_h = outer.height as f64 / current_scale;
 
+            let max_width = (mon_size.width as f64 - 20.0 * target_scale).max(1.0);
+            let max_height = (mon_size.height as f64 - 20.0 * target_scale).max(1.0);
+            let physical_width = logical_w * target_scale;
+            let physical_height = logical_h * target_scale;
+            let width = physical_width.min(max_width);
+            let height = physical_height.min(max_height);
+            if width < physical_width || height < physical_height {
+                let _ = window.set_size(tauri::LogicalSize::new(width / target_scale, height / target_scale));
+            }
+
             let (target_x, target_y) = compute_popup_position(
                 cursor_pos.x,
                 cursor_pos.y,
-                logical_w * target_scale,
-                logical_h * target_scale,
+                width,
+                height,
                 mon_pos.x as f64,
                 mon_pos.y as f64,
                 mon_size.width as f64,
@@ -163,7 +172,7 @@ pub fn run() {
 
             app.manage(db);
 
-            let ignore_flag = Arc::new(AtomicBool::new(false));
+            let ignore_flag = Arc::new(Mutex::new(None));
             app.manage(ClipboardIgnoreFlag(ignore_flag.clone()));
 
             // Register extensible actions
@@ -201,6 +210,7 @@ pub fn run() {
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
+                .tooltip("DV-Clipboard")
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -253,7 +263,7 @@ mod tests {
         // Cursor near bottom-right corner of a 1920x1080 monitor (scale 1.0)
         let (x, y) = compute_popup_position(1900.0, 1060.0, 440.0, 540.0, 0.0, 0.0, 1920.0, 1080.0, 1.0);
         assert!(x >= 10.0 && x + 440.0 <= 1910.0, "x={x} overflowed");
-        assert!(y >= 34.0 && y + 540.0 <= 1070.0, "y={y} overflowed");
+        assert!(y >= 10.0 && y + 540.0 <= 1070.0, "y={y} overflowed");
     }
 
     #[test]
@@ -261,11 +271,19 @@ mod tests {
         // Second monitor to the right (x: 1920..3840, y: 0..1080)
         let (x, y) = compute_popup_position(2500.0, 300.0, 440.0, 540.0, 1920.0, 0.0, 1920.0, 1080.0, 1.0);
         assert!(x >= 1930.0 && x + 440.0 <= 3830.0, "x={x} not on monitor 2");
-        assert!(y >= 34.0 && y + 540.0 <= 1070.0, "y={y} overflowed monitor 2");
+        assert!(y >= 10.0 && y + 540.0 <= 1070.0, "y={y} overflowed monitor 2");
 
         // Second monitor to the left (x: -1920..0, y: 0..1080)
         let (lx, ly) = compute_popup_position(-1890.0, 20.0, 440.0, 540.0, -1920.0, 0.0, 1920.0, 1080.0, 1.0);
         assert!(lx >= -1910.0 && lx + 440.0 <= -10.0, "lx={lx} overflowed left monitor");
-        assert!(ly >= 34.0 && ly + 540.0 <= 1070.0, "ly={ly} overflowed top");
+        assert!(ly >= 10.0 && ly + 540.0 <= 1070.0, "ly={ly} overflowed top");
+    }
+
+    #[test]
+    fn popup_uses_the_work_area_on_a_scaled_monitor() {
+        // The left 72 px and bottom 60 px are outside the usable desktop.
+        let (x, y) = compute_popup_position(34.0, 1040.0, 660.0, 810.0, 72.0, 0.0, 1848.0, 1020.0, 1.5);
+        assert!(x >= 87.0 && x + 660.0 <= 1905.0);
+        assert!(y >= 15.0 && y + 810.0 <= 1005.0);
     }
 }

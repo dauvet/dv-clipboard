@@ -108,7 +108,7 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
               <p className="text-[13px] font-medium text-slate-800 dark:text-slate-100 truncate">
                 {getFileName(record.contentFilePath)}
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
+              <p title={record.contentFilePath} className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
                 {record.contentFilePath}
               </p>
             </div>
