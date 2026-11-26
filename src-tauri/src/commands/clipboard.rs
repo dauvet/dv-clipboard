@@ -1,6 +1,6 @@
 use crate::clipboard::monitor::ClipboardIgnoreFlag;
 use crate::clipboard::types::{ClipboardRecordDto, ContentType};
-use crate::platform::create_platform_bridge;
+use crate::platform::{PlatformBridge, create_platform_bridge};
 use crate::settings::manager::{load_settings, PasteMode};
 use crate::storage::database::Database;
 use crate::storage::repository;
@@ -89,9 +89,40 @@ pub async fn select_record(
         .map_err(|err| err.to_string())?
 }
 
+fn write_clipboard(
+    app: &AppHandle,
+    bridge: &dyn PlatformBridge,
+    write: impl FnOnce() -> Result<(), String>,
+) -> Result<Option<i64>, String> {
+    let state = app.state::<ClipboardIgnoreFlag>();
+    let mut own_write = state.0.lock().map_err(|err| err.to_string())?;
+    let previous_sequence = bridge.get_clipboard_change_count();
+    let result = write();
+    let current_sequence = bridge.get_clipboard_change_count();
+    if current_sequence != previous_sequence {
+        *own_write = current_sequence;
+    }
+    result.map(|()| current_sequence)
+}
+
+fn set_text(text: String) -> Result<(), String> {
+    Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(text))
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn copy_text(app: AppHandle, text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bridge = create_platform_bridge();
+        write_clipboard(&app, &*bridge, || set_text(text)).map(|_| ())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 fn select_record_blocking(app: AppHandle, id: i64, force_copy_only: Option<bool>) -> Result<(), String> {
     let db = app.state::<Database>();
-    let ignore_flag = app.state::<ClipboardIgnoreFlag>();
     let (record, settings) = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         let record = repository::get_record_by_id(&conn, id)
@@ -108,51 +139,37 @@ fn select_record_blocking(app: AppHandle, id: i64, force_copy_only: Option<bool>
     };
 
     let bridge = create_platform_bridge();
-    {
-        let mut own_write = ignore_flag.0.lock().map_err(|err| err.to_string())?;
-        let previous_sequence = bridge.get_clipboard_change_count();
-        let result = (|| {
-            match record.content_type {
-                ContentType::Text => {
-                    let text = record.content_text.unwrap_or_default();
-                    let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
-                    cb.set_text(text).map_err(|e| e.to_string())?;
-                }
-                ContentType::Image => {
-                    let path = record
-                        .content_image_path
-                        .ok_or_else(|| "Image path missing".to_string())?;
-                    let img = image::open(&path).map_err(|e| format!("Failed to open image: {}", e))?;
-                    let rgba = img.to_rgba8();
-                    let (w, h) = rgba.dimensions();
-                    let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
-                    cb.set_image(ImageData {
-                        width: w as usize,
-                        height: h as usize,
+    let clipboard_sequence = match record.content_type {
+        ContentType::Text => write_clipboard(&app, &*bridge, || {
+            set_text(record.content_text.unwrap_or_default())
+        })?,
+        ContentType::Image => {
+            let path = record.content_image_path.ok_or("Image path missing")?;
+            let rgba = image::open(&path)
+                .map_err(|err| format!("Failed to open image: {err}"))?
+                .into_rgba8();
+            let (width, height) = rgba.dimensions();
+            write_clipboard(&app, &*bridge, || {
+                Clipboard::new()
+                    .and_then(|mut clipboard| clipboard.set_image(ImageData {
+                        width: width as usize,
+                        height: height as usize,
                         bytes: Cow::Owned(rgba.into_raw()),
-                    })
-                    .map_err(|e| e.to_string())?;
-                }
-                ContentType::File => {
-                    let path = record
-                        .content_file_path
-                        .ok_or_else(|| "File path missing".to_string())?;
-                    if should_paste {
-                        bridge.write_file_path(&path, &app)?;
-                    } else {
-                        let mut cb = Clipboard::new().map_err(|e| e.to_string())?;
-                        cb.set_text(path).map_err(|e| e.to_string())?;
-                    }
-                }
-            }
-            Ok::<(), String>(())
-        })();
-        let current_sequence = bridge.get_clipboard_change_count();
-        if current_sequence != previous_sequence {
-            *own_write = current_sequence;
+                    }))
+                    .map_err(|err| err.to_string())
+            })?
         }
-        result?;
-    }
+        ContentType::File => {
+            let path = record.content_file_path.ok_or("File path missing")?;
+            write_clipboard(&app, &*bridge, || {
+                if should_paste {
+                    bridge.write_file_path(&path, &app)
+                } else {
+                    set_text(path)
+                }
+            })?
+        }
+    };
 
     let popup = app.get_webview_window("main");
     // On Windows, restoring focus is more reliable while our popup owns it.
@@ -163,10 +180,12 @@ fn select_record_blocking(app: AppHandle, id: i64, force_copy_only: Option<bool>
     }
 
     if should_paste {
-        if let Err(err) = bridge.simulate_paste() {
-            if let Some(win) = popup {
-                let _ = win.show();
-                let _ = win.set_focus();
+        if let Err(err) = bridge.simulate_paste(&app, clipboard_sequence) {
+            if cfg!(target_os = "macos") {
+                if let Some(win) = popup {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
             }
             return Err(err);
         }

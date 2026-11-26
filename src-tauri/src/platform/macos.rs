@@ -112,7 +112,7 @@ impl PlatformBridge for MacOSBridge {
         Some(bundle_id.to_string())
     }
 
-    fn capture_frontmost_app(&self) {
+    fn capture_frontmost_app(&self, _from_tray: bool) {
         let workspace = NSWorkspace::sharedWorkspace();
         if let Some(app) = workspace.frontmostApplication() {
             let pid = app.processIdentifier();
@@ -124,7 +124,7 @@ impl PlatformBridge for MacOSBridge {
     }
 
     #[allow(deprecated)]
-    fn simulate_paste(&self) -> Result<(), String> {
+    fn simulate_paste(&self, _app: &tauri::AppHandle, expected_sequence: Option<i64>) -> Result<(), String> {
         if !self.has_accessibility_permission() {
             return Err("Accessibility permission is required to paste automatically. Please grant access in System Settings > Privacy & Security > Accessibility.".to_string());
         }
@@ -136,6 +136,9 @@ impl PlatformBridge for MacOSBridge {
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(120));
+        if self.get_clipboard_change_count() != expected_sequence {
+            return Err("Clipboard changed before pasting. Select the item again to paste it.".into());
+        }
 
         let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
             .map_err(|_| "Failed to create CGEventSource".to_string())?;

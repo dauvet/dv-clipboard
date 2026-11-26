@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { Check, Keyboard, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { formatHotkey, isWindows } from "../../lib/platform";
 import { api } from "../../lib/tauri";
@@ -13,11 +14,16 @@ export const SettingsPanel: React.FC = () => {
   const [savedNotice, setSavedNotice] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [ignoredInput, setIgnoredInput] = useState("");
+  const [version, setVersion] = useState<string>();
 
   useEffect(() => {
     void fetchSettings();
     if (!isWindows) void api.checkAccessibilityPermission().then(setHasAccessibility);
   }, [fetchSettings]);
+
+  useEffect(() => {
+    void getVersion().then(setVersion).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (settings && !draft) {
@@ -121,7 +127,9 @@ export const SettingsPanel: React.FC = () => {
     <div className="min-h-screen w-full flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <div className="sticky top-0 z-10 px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md flex items-center justify-between">
         <div>
-          <h1 className="text-base font-semibold">DV-Clipboard Settings</h1>
+          <h1 className="text-base font-semibold">
+            DV-Clipboard Settings {version && <span className="text-xs font-normal text-slate-500">v{version}</span>}
+          </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Configure history limits, shortcuts, and paste behavior
           </p>

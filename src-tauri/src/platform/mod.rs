@@ -21,10 +21,10 @@ pub trait PlatformBridge: Send + Sync {
     fn get_active_app_id(&self) -> Option<String>;
 
     /// Captures the currently active frontmost application (if not self) before showing popup.
-    fn capture_frontmost_app(&self);
+    fn capture_frontmost_app(&self, from_tray: bool);
 
     /// Restores the captured application and sends the system paste keystroke.
-    fn simulate_paste(&self) -> Result<(), String>;
+    fn simulate_paste(&self, app: &tauri::AppHandle, expected_sequence: Option<i64>) -> Result<(), String>;
 
     /// Checks whether accessibility permissions are granted (macOS only; always true on Windows).
     fn has_accessibility_permission(&self) -> bool;

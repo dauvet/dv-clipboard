@@ -2,7 +2,7 @@ use super::PlatformBridge;
 use clipboard_win::{Clipboard, formats, options::NoClear, raw};
 use std::path::Path;
 use std::ptr::null_mut;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::Manager;
@@ -10,16 +10,20 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND},
     System::{
         DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener},
+        Ole::DROPEFFECT_COPY,
         Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
     },
     UI::{
+        Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
             SendInput, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
         },
         WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, GetClassNameW, GetForegroundWindow, GetMessageW,
-            GetWindowThreadProcessId, HWND_MESSAGE, MSG, SetForegroundWindow, WM_CLIPBOARDUPDATE,
+            CreateWindowExW, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_FOREGROUND,
+            GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
+            HWND_MESSAGE, MSG, SetForegroundWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+            WM_CLIPBOARDUPDATE,
         },
     },
 };
@@ -28,7 +32,16 @@ use windows_sys::core::w;
 pub struct WindowsBridge;
 
 // An HWND can be reused. Keep the owning PID alongside it and verify it before pasting.
-static PASTE_TARGET: Mutex<Option<(usize, u32)>> = Mutex::new(None);
+#[derive(Clone, Copy)]
+struct PasteTarget {
+    handle: usize,
+    pid: u32,
+}
+
+static PASTE_TARGET: Mutex<Option<PasteTarget>> = Mutex::new(None);
+static LAST_APP: Mutex<Option<PasteTarget>> = Mutex::new(None);
+static COPY_EFFECT_FORMAT: LazyLock<Option<u32>> =
+    LazyLock::new(|| raw::register_format("Preferred DropEffect").map(|id| id.get()));
 static PRIVACY_FORMATS: LazyLock<(Option<u32>, Option<u32>)> = LazyLock::new(|| {
     (
         raw::register_format("ExcludeClipboardContentFromMonitorProcessing").map(|id| id.get()),
@@ -36,7 +49,26 @@ static PRIVACY_FORMATS: LazyLock<(Option<u32>, Option<u32>)> = LazyLock::new(|| 
     )
 });
 
-pub struct ClipboardListener(HWND);
+unsafe extern "system" fn foreground_changed(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    window: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if let Some(target) = external_window(window) {
+        if let Ok(mut last) = LAST_APP.lock() {
+            *last = Some(target);
+        }
+    }
+}
+
+pub struct ClipboardListener {
+    window: HWND,
+    foreground_hook: HWINEVENTHOOK,
+}
 
 impl ClipboardListener {
     pub fn new() -> std::io::Result<Self> {
@@ -61,24 +93,51 @@ impl ClipboardListener {
             return Err(std::io::Error::last_os_error());
         }
 
-        let listener = Self(window);
+        let mut listener = Self {
+            window,
+            foreground_hook: null_mut(),
+        };
         if unsafe { AddClipboardFormatListener(window) } == 0 {
             return Err(std::io::Error::last_os_error());
+        }
+        listener.foreground_hook = unsafe {
+            SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                null_mut(),
+                Some(foreground_changed),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
+        };
+        if let Ok(mut last) = LAST_APP.lock() {
+            *last = external_window(unsafe { GetForegroundWindow() });
         }
         Ok(listener)
     }
 
     pub fn wait(&self) -> bool {
         let mut message = MSG::default();
-        unsafe { GetMessageW(&mut message, self.0, WM_CLIPBOARDUPDATE, WM_CLIPBOARDUPDATE) > 0 }
+        // The foreground hook and clipboard notifications share this thread's message queue.
+        while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
+            if message.hwnd == self.window && message.message == WM_CLIPBOARDUPDATE {
+                return true;
+            }
+            unsafe { DispatchMessageW(&message) };
+        }
+        false
     }
 }
 
 impl Drop for ClipboardListener {
     fn drop(&mut self) {
         unsafe {
-            RemoveClipboardFormatListener(self.0);
-            DestroyWindow(self.0);
+            if !self.foreground_hook.is_null() {
+                UnhookWinEvent(self.foreground_hook);
+            }
+            RemoveClipboardFormatListener(self.window);
+            DestroyWindow(self.window);
         }
     }
 }
@@ -97,8 +156,36 @@ fn is_taskbar(window: HWND) -> bool {
     let len = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
     matches!(
         String::from_utf16_lossy(&class[..len.max(0) as usize]).as_str(),
-        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow"
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
     )
+}
+
+fn external_window(window: HWND) -> Option<PasteTarget> {
+    let pid = window_pid(window)?;
+    (pid != std::process::id() && !is_taskbar(window)).then_some(PasteTarget {
+        handle: window as usize,
+        pid,
+    })
+}
+
+impl PasteTarget {
+    fn activate(self) -> bool {
+        let window = self.handle as HWND;
+        if window_pid(window) != Some(self.pid) {
+            return false;
+        }
+        let foreground = unsafe { GetForegroundWindow() };
+        if foreground == window {
+            return true;
+        }
+        if window_pid(foreground) != Some(std::process::id()) {
+            return false;
+        }
+        unsafe { SetForegroundWindow(window) != 0 || GetForegroundWindow() == window }
+    }
 }
 
 fn paste_key(key: u16, flags: u32) -> INPUT {
@@ -115,6 +202,18 @@ fn paste_key(key: u16, flags: u32) -> INPUT {
 }
 
 const MANUAL_PASTE: &str = "Copied to clipboard. Switch to your target and press Ctrl+V to paste.";
+
+fn write_explorer_clipboard(path: &str, owner: HWND) -> Result<(), String> {
+    let effect_format = (*COPY_EFFECT_FORMAT).ok_or("Could not register Explorer's copy format")?;
+    let _clipboard = Clipboard::new_attempts_for(owner, 8).map_err(|err| err.to_string())?;
+    raw::empty().map_err(|err| err.to_string())?;
+
+    // One clipboard write gives text fields the full path and Explorer a file to copy.
+    raw::set_string_with(path, NoClear).map_err(|err| err.to_string())?;
+    raw::set_file_list(&[path]).map_err(|err| err.to_string())?;
+    raw::set_without_clear(effect_format, &DROPEFFECT_COPY.to_le_bytes())
+        .map_err(|err| err.to_string())
+}
 
 impl PlatformBridge for WindowsBridge {
     fn get_clipboard_change_count(&self) -> Option<i64> {
@@ -155,12 +254,7 @@ impl PlatformBridge for WindowsBridge {
             .get_webview_window("main")
             .ok_or("Clipboard window unavailable")?;
         let hwnd = window.hwnd().map_err(|err| err.to_string())?;
-        let _clipboard = Clipboard::new_attempts_for(hwnd.0, 8).map_err(|err| err.to_string())?;
-        raw::empty().map_err(|err| err.to_string())?;
-
-        // Text fields can use Unicode text and Explorer can paste the same entry as a file.
-        raw::set_string_with(path, NoClear).map_err(|err| err.to_string())?;
-        raw::set_file_list(&[path]).map_err(|err| err.to_string())
+        write_explorer_clipboard(path, hwnd.0)
     }
 
     fn get_active_app_id(&self) -> Option<String> {
@@ -186,35 +280,41 @@ impl PlatformBridge for WindowsBridge {
         Path::new(&path).file_name()?.to_str().map(str::to_owned)
     }
 
-    fn capture_frontmost_app(&self) {
+    fn capture_frontmost_app(&self, from_tray: bool) {
         let window = unsafe { GetForegroundWindow() };
-        let target = window_pid(window)
-            .filter(|pid| *pid != std::process::id() && !is_taskbar(window))
-            .map(|pid| (window as usize, pid));
+        let target = external_window(window).or_else(|| {
+            if from_tray {
+                *LAST_APP.lock().unwrap_or_else(|err| err.into_inner())
+            } else {
+                None
+            }
+        });
         *PASTE_TARGET.lock().unwrap_or_else(|err| err.into_inner()) = target;
     }
 
-    fn simulate_paste(&self) -> Result<(), String> {
-        let (window, pid) = PASTE_TARGET
+    fn simulate_paste(
+        &self,
+        app: &tauri::AppHandle,
+        expected_sequence: Option<i64>,
+    ) -> Result<(), String> {
+        let target = PASTE_TARGET
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .take()
             .ok_or(MANUAL_PASTE)?;
-        let window = window as HWND;
-        if window_pid(window) != Some(pid) {
+        let window = target.handle as HWND;
+
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let (send, receive) = mpsc::sync_channel(1);
+        app.run_on_main_thread(move || {
+            let activated = Instant::now() < deadline && target.activate();
+            let _ = send.send(activated);
+        })
+        .map_err(|_| MANUAL_PASTE)?;
+        if receive.recv_timeout(deadline.saturating_duration_since(Instant::now())) != Ok(true) {
             return Err(MANUAL_PASTE.into());
         }
 
-        let foreground = unsafe { GetForegroundWindow() };
-        if foreground != window {
-            if window_pid(foreground) != Some(std::process::id())
-                || unsafe { SetForegroundWindow(window) } == 0
-            {
-                return Err(MANUAL_PASTE.into());
-            }
-        }
-
-        let deadline = Instant::now() + Duration::from_millis(350);
         let modifiers = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
         let mut target_received_focus = false;
         loop {
@@ -236,8 +336,13 @@ impl PlatformBridge for WindowsBridge {
             thread::sleep(Duration::from_millis(10));
         }
 
-        if unsafe { GetForegroundWindow() } != window || window_pid(window) != Some(pid) {
+        if unsafe { GetForegroundWindow() } != window || window_pid(window) != Some(target.pid) {
             return Err(MANUAL_PASTE.into());
+        }
+        if self.get_clipboard_change_count() != expected_sequence {
+            return Err(
+                "Clipboard changed before pasting. Select the item again to paste it.".into(),
+            );
         }
 
         let inputs = [
@@ -254,6 +359,21 @@ impl PlatformBridge for WindowsBridge {
             )
         };
         if count != inputs.len() as u32 {
+            // If Windows accepted a prefix of the sequence, release only the injected keys still down.
+            let release = match count {
+                1 | 3 => &inputs[3..],
+                2 => &inputs[2..],
+                _ => &[],
+            };
+            if !release.is_empty() {
+                unsafe {
+                    SendInput(
+                        release.len() as u32,
+                        release.as_ptr(),
+                        size_of::<INPUT>() as i32,
+                    )
+                };
+            }
             return Err(MANUAL_PASTE.into());
         }
         Ok(())
@@ -261,5 +381,34 @@ impl PlatformBridge for WindowsBridge {
 
     fn has_accessibility_permission(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and replaces its clipboard"]
+    fn explorer_clipboard_preserves_unicode_path_and_requests_copy() {
+        let owner = ClipboardListener::new().unwrap();
+        let path = r"C:\Users\Test\Báo cáo 100% #1.pdf";
+        write_explorer_clipboard(path, owner.window).unwrap();
+
+        let _clipboard = Clipboard::new_attempts(8).unwrap();
+        let mut text = Vec::new();
+        raw::get_string(&mut text).unwrap();
+        assert_eq!(String::from_utf8(text).unwrap(), path);
+
+        let mut files = Vec::new();
+        raw::get_file_list(&mut files).unwrap();
+        assert_eq!(files, vec![path]);
+
+        let mut effect = [0; 4];
+        assert_eq!(
+            raw::get((*COPY_EFFECT_FORMAT).unwrap(), &mut effect).unwrap(),
+            4
+        );
+        assert_eq!(u32::from_le_bytes(effect), DROPEFFECT_COPY);
     }
 }

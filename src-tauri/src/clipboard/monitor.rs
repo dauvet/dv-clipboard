@@ -4,7 +4,7 @@ use crate::platform::create_platform_bridge;
 use crate::settings::manager::load_settings;
 use crate::storage::cleanup::enforce_limits;
 use crate::storage::database::Database;
-use crate::storage::repository::upsert_record;
+use crate::storage::repository::{image_content_hash, upsert_record};
 use arboard::Clipboard;
 use image::{ImageBuffer, ImageEncoder, Rgba};
 use std::io::Cursor;
@@ -160,20 +160,35 @@ pub fn start_clipboard_monitor(app_handle: AppHandle, own_write: Arc<Mutex<Optio
                 let width = img_data.width as u32;
                 let height = img_data.height as u32;
                 let raw_bytes = img_data.bytes.into_owned();
-                let hash = hash_bytes(&raw_bytes);
+                let content_size = raw_bytes.len() as i64;
+                let pixels_hash = hash_bytes(&raw_bytes);
+                let hash = {
+                    let Ok(conn) = db_state.conn.lock() else { continue; };
+                    match image_content_hash(&conn, &pixels_hash, width, height) {
+                        Ok(hash) => hash,
+                        Err(err) => {
+                            log::warn!("Could not identify clipboard image: {err}");
+                            continue;
+                        }
+                    }
+                };
 
                 if last_change_count.is_none() && last_fallback_hash.as_ref() == Some(&hash) {
                     continue;
                 }
-                last_fallback_hash = Some(hash.clone());
-
                 if let Some(rgba_img) =
-                    ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(width, height, raw_bytes.clone())
+                    ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(width, height, raw_bytes)
                 {
-                    // Save full PNG to app_data_dir/images/{hash}.png
                     let full_path = db_state.images_dir.join(format!("{}.png", hash));
-                    if !full_path.exists() {
-                        let _ = rgba_img.save(&full_path);
+                    if !full_path.is_file() {
+                        let temporary_path = full_path.with_extension(format!("{}.tmp", std::process::id()));
+                        let saved = rgba_img.save_with_format(&temporary_path, image::ImageFormat::Png)
+                            .and_then(|()| std::fs::rename(&temporary_path, &full_path).map_err(image::ImageError::IoError));
+                        if let Err(err) = saved {
+                            let _ = std::fs::remove_file(&temporary_path);
+                            log::warn!("Could not save clipboard image: {err}");
+                            continue;
+                        }
                     }
 
                     // Generate compressed thumbnail
@@ -183,28 +198,29 @@ pub fn start_clipboard_monitor(app_handle: AppHandle, own_write: Arc<Mutex<Optio
                     let mut thumb_buf = Cursor::new(Vec::new());
                     let encoder = image::codecs::png::PngEncoder::new(&mut thumb_buf);
                     let thumb_rgba = thumb_img.to_rgba8();
-                    let _ = encoder.write_image(
+                    let thumbnail = encoder.write_image(
                         thumb_rgba.as_raw(),
                         thumb_rgba.width(),
                         thumb_rgba.height(),
                         image::ExtendedColorType::Rgba8,
-                    );
+                    ).ok().map(|()| thumb_buf.into_inner());
 
                     let record = NewClipboardRecord {
                         content_type: ContentType::Image,
                         content_text: None,
-                        content_image_thumb: Some(thumb_buf.into_inner()),
+                        content_image_thumb: thumbnail,
                         content_image_path: Some(full_path.to_string_lossy().to_string()),
                         content_file_path: None,
-                        content_hash: hash,
+                        content_hash: hash.clone(),
                         source_app: active_app.clone(),
-                        content_size: raw_bytes.len() as i64,
+                        content_size,
                         image_width: Some(width),
                         image_height: Some(height),
                     };
 
                     if let Ok(conn) = db_state.conn.lock() {
-                        if upsert_record(&conn, &record).is_ok() {
+                        if full_path.is_file() && upsert_record(&conn, &record).is_ok() {
+                            last_fallback_hash = Some(hash);
                             let _ = enforce_limits(&conn, &settings);
                             let _ = app_handle.emit("clipboard-updated", ());
                         }

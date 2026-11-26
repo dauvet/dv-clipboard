@@ -10,17 +10,33 @@ interface PreviewWindowProps {
 }
 
 export const PreviewWindow: React.FC<PreviewWindowProps> = ({ mode, recordId }) => {
-  const [rawText, setRawText] = useState<string>("");
+  const [rawText, setRawText] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string>();
 
   useEffect(() => {
-    void api.getRecordById(recordId).then((rec) => {
-      setRawText(rec?.contentText ?? "");
-      setLoading(false);
-    });
+    let active = true;
+    setLoading(true);
+    setRawText(null);
+    setError(undefined);
+    void api.getRecordById(recordId)
+      .then((rec) => {
+        if (!active) return;
+        if (rec?.contentText == null) setError("This clipboard item is no longer available.");
+        else setRawText(rec.contentText);
+      })
+      .catch(() => { if (active) setError("Could not load this clipboard item."); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [recordId]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
 
   const sanitizedHtml = useMemo(() => {
     if (!rawText) return "";
@@ -36,9 +52,14 @@ export const PreviewWindow: React.FC<PreviewWindowProps> = ({ mode, recordId }) 
   }, [mode, rawText]);
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(rawText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    if (rawText === null) return;
+    setError(undefined);
+    try {
+      await api.copyText(rawText);
+      setCopied(true);
+    } catch (err) {
+      setError(`Could not copy to the clipboard. ${String(err)}`);
+    }
   };
 
   return (
@@ -57,8 +78,9 @@ export const PreviewWindow: React.FC<PreviewWindowProps> = ({ mode, recordId }) 
 
         <div className="flex items-center gap-2">
           <button
+            disabled={rawText === null}
             onClick={() => setShowSource((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-slate-200/70 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-slate-200/70 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
           >
             {showSource ? (
               <>
@@ -72,8 +94,9 @@ export const PreviewWindow: React.FC<PreviewWindowProps> = ({ mode, recordId }) 
           </button>
 
           <button
+            disabled={rawText === null}
             onClick={() => void handleCopy()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-indigo-500 hover:bg-indigo-600 text-white transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-indigo-500 hover:bg-indigo-600 text-white transition-colors disabled:opacity-50"
           >
             {copied ? (
               <>
@@ -88,13 +111,15 @@ export const PreviewWindow: React.FC<PreviewWindowProps> = ({ mode, recordId }) 
         </div>
       </div>
 
+      {error && <p role="alert" className="px-4 py-2 text-sm bg-amber-500/15 text-amber-800 dark:text-amber-200">{error}</p>}
+
       {/* Content */}
       <div className="flex-1 min-h-0 overflow-auto">
         {loading ? (
           <div className="h-full flex items-center justify-center text-sm text-slate-400">
             Loading preview...
           </div>
-        ) : showSource ? (
+        ) : rawText === null ? null : showSource ? (
           <pre className="p-4 text-xs font-mono whitespace-pre-wrap break-words text-slate-800 dark:text-slate-200 select-text">
             {rawText}
           </pre>

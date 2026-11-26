@@ -1,3 +1,4 @@
+use crate::clipboard::dedup::hash_text;
 use crate::clipboard::types::{ClipboardRecordDto, ContentType, NewClipboardRecord};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use rusqlite::{params, Connection, OptionalExtension, Result, Row};
@@ -22,6 +23,21 @@ fn map_row(row: &Row) -> Result<ClipboardRecordDto> {
         pin_order: row.get("pin_order")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
+    })
+}
+
+pub fn image_content_hash(conn: &Connection, pixels_hash: &str, width: u32, height: u32) -> Result<String> {
+    // Reuse the old hash only when it describes the same image shape.
+    let legacy_match: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM clipboard_records
+         WHERE content_hash = ?1 AND content_type = 'image' AND image_width = ?2 AND image_height = ?3)",
+        params![pixels_hash, width, height],
+        |row| row.get(0),
+    )?;
+    Ok(if legacy_match {
+        pixels_hash.to_owned()
+    } else {
+        hash_text("image", &format!("{width}x{height}:{pixels_hash}"))
     })
 }
 
@@ -200,7 +216,6 @@ pub fn get_total_count(conn: &Connection) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clipboard::dedup::hash_text;
     use crate::settings::manager::AppSettings;
     use crate::storage::cleanup::enforce_limits;
 
@@ -228,6 +243,21 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn image_identity_preserves_matching_legacy_records_and_distinguishes_dimensions() {
+        let conn = setup_mem_db();
+        let pixels_hash = "legacy-pixel-digest";
+        conn.execute(
+            "INSERT INTO clipboard_records (content_type, content_hash, image_width, image_height)
+             VALUES ('image', ?1, 1, 2)",
+            [pixels_hash],
+        ).unwrap();
+
+        assert_eq!(image_content_hash(&conn, pixels_hash, 1, 2).unwrap(), pixels_hash);
+        assert_ne!(image_content_hash(&conn, pixels_hash, 2, 1).unwrap(), pixels_hash);
+        assert_ne!(image_content_hash(&conn, pixels_hash, 2, 1).unwrap(), image_content_hash(&conn, pixels_hash, 1, 3).unwrap());
     }
 
     #[test]

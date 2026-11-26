@@ -11,6 +11,10 @@ DV-Clipboard is a Windows and macOS clipboard utility that keeps a local history
 
 On Windows, an elevated app can block automatic paste. Press **Ctrl+V** manually if DV-Clipboard reports that it copied the item to the clipboard. On macOS, automatic paste requires Accessibility permission. In **System Settings → Privacy & Security → Accessibility**, enable DV-Clipboard, then recheck the permission in the app's Settings window.
 
+### Update or troubleshoot Windows
+
+If you see **Windows paste simulation not yet implemented**, quit DV-Clipboard from the notification area, close any running development copy, and install the current x64 build. Open DV-Clipboard from the Start menu and check that **Settings** shows version **0.1.1** or later. Your clipboard history and settings remain in the same app data directory when upgrading.
+
 ### Keyboard shortcuts
 
 | Windows | macOS | Action |
@@ -81,7 +85,13 @@ npm run build
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-For a manual check, copy text, an image, and a file, then confirm each appears in the popup. Check that **Copy full path** pastes the complete file path into a text field. Check that **Enter** pastes into the previously active app. On Windows, also test a file paste into Explorer and open the popup on monitors with different display scales.
+For a manual check, copy text, an image, and a file, then confirm each appears in the popup. Check that **Copy full path** pastes the complete file path into a text field. Check that **Enter** pastes into the previously active app. On Windows, test both the global shortcut and the notification area icon from Notepad. Paste a file into a different Explorer folder and verify the original stays in place. Open the popup on monitors with different display scales.
+
+The Windows native clipboard integration test replaces the current clipboard. To run it explicitly in an interactive Windows session:
+
+```powershell
+cargo test --locked --manifest-path src-tauri/Cargo.toml explorer_clipboard_preserves_unicode_path_and_requests_copy -- --ignored
+```
 
 ## Project layout
 

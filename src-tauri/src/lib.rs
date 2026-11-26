@@ -56,7 +56,7 @@ pub fn compute_popup_position(
 }
 
 /// Positions the popup window near the mouse cursor on whichever monitor currently contains the cursor.
-pub fn toggle_popup_at_cursor(app: &AppHandle) {
+pub fn toggle_popup_at_cursor(app: &AppHandle, from_tray: bool) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -68,7 +68,7 @@ pub fn toggle_popup_at_cursor(app: &AppHandle) {
 
     // Capture the active app BEFORE our popup steals focus
     let bridge = platform::create_platform_bridge();
-    bridge.capture_frontmost_app();
+    bridge.capture_frontmost_app(from_tray);
 
     if let Ok(cursor_pos) = window.cursor_position() {
         // Find the monitor that actually contains the mouse cursor (supports multi-monitor setups)
@@ -141,7 +141,7 @@ pub fn register_popup_hotkey(app: &AppHandle, hotkey_str: &str) -> Result<(), St
     app.global_shortcut()
         .on_shortcut(shortcut, |app_handle, _shortcut, event| {
             if event.state() == ShortcutState::Pressed {
-                toggle_popup_at_cursor(app_handle);
+                toggle_popup_at_cursor(app_handle, false);
             }
         })
         .map_err(|e| format!("Failed to register hotkey '{}': {}", hotkey_str, e))
@@ -149,7 +149,17 @@ pub fn register_popup_hotkey(app: &AppHandle, hotkey_str: &str) -> Result<(), St
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "windows")]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Some(window) = app.get_webview_window("main").filter(|win| win.is_visible().unwrap_or(false)) {
+            let _ = window.set_focus();
+        } else {
+            toggle_popup_at_cursor(app, false);
+        }
+    }));
+
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
@@ -210,7 +220,7 @@ pub fn run() {
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
-                .tooltip("DV-Clipboard")
+                .tooltip(format!("DV-Clipboard {}", app.package_info().version))
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -219,11 +229,11 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        toggle_popup_at_cursor(tray.app_handle());
+                        toggle_popup_at_cursor(tray.app_handle(), true);
                     }
                 })
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => toggle_popup_at_cursor(app),
+                    "show" => toggle_popup_at_cursor(app, true),
                     "settings" => {
                         let _ = commands::settings::open_settings_window(app.clone());
                     }
@@ -242,6 +252,7 @@ pub fn run() {
             commands::clipboard::delete_record,
             commands::clipboard::clear_history,
             commands::clipboard::select_record,
+            commands::clipboard::copy_text,
             commands::clipboard::check_accessibility_permission,
             commands::clipboard::hide_popup,
             commands::settings::get_settings,

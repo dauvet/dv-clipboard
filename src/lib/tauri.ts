@@ -24,6 +24,8 @@ export const api = {
   selectRecord: (id: number, forceCopyOnly?: boolean) =>
     invoke<void>("select_record", { id, forceCopyOnly }),
 
+  copyText: (text: string) => invoke<void>("copy_text", { text }),
+
   checkAccessibilityPermission: () =>
     invoke<boolean>("check_accessibility_permission"),
 
