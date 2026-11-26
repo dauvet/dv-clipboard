@@ -1,0 +1,191 @@
+use crate::clipboard::dedup::{hash_bytes, hash_text};
+use crate::clipboard::types::{ContentType, NewClipboardRecord};
+use crate::platform::create_platform_bridge;
+use crate::settings::manager::load_settings;
+use crate::storage::cleanup::enforce_limits;
+use crate::storage::database::Database;
+use crate::storage::repository::upsert_record;
+use arboard::Clipboard;
+use image::{ImageBuffer, ImageEncoder, Rgba};
+use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Flag used to ignore self-initiated clipboard writes (when user selects an item to paste/copy).
+pub struct ClipboardIgnoreFlag(pub Arc<AtomicBool>);
+
+pub fn start_clipboard_monitor(app_handle: AppHandle, ignore_next: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        let bridge = create_platform_bridge();
+        let mut last_change_count = bridge.get_clipboard_change_count();
+        let mut last_fallback_hash: Option<String> = None;
+
+        loop {
+            std::thread::sleep(Duration::from_millis(450));
+
+            // Check OS-level change count if supported (zero overhead when unchanged)
+            if let Some(current_count) = bridge.get_clipboard_change_count() {
+                if Some(current_count) == last_change_count {
+                    continue;
+                }
+                last_change_count = Some(current_count);
+            }
+
+            if ignore_next.swap(false, Ordering::SeqCst) {
+                continue;
+            }
+
+            if bridge.is_sensitive_clipboard() {
+                continue;
+            }
+
+            let db_state = app_handle.state::<Database>();
+            let active_app = bridge.get_active_app_id();
+
+            // Check ignored apps setting
+            let settings = {
+                let Ok(conn) = db_state.conn.lock() else {
+                    continue;
+                };
+                load_settings(&conn).unwrap_or_default()
+            };
+
+            if let Some(ref app_id) = active_app {
+                if settings.ignored_apps.iter().any(|ignored| ignored == app_id) {
+                    continue;
+                }
+            }
+
+            // 1. Check for copied files FIRST (store full path only!)
+            let file_paths = bridge.read_file_paths();
+            if !file_paths.is_empty() {
+                let mut changed = false;
+                for path in file_paths {
+                    let hash = hash_text("file", &path);
+                    let size = path.len() as i64;
+                    let record = NewClipboardRecord {
+                        content_type: ContentType::File,
+                        content_text: None,
+                        content_image_thumb: None,
+                        content_image_path: None,
+                        content_file_path: Some(path),
+                        content_hash: hash,
+                        source_app: active_app.clone(),
+                        content_size: size,
+                        image_width: None,
+                        image_height: None,
+                    };
+                    if let Ok(conn) = db_state.conn.lock() {
+                        if upsert_record(&conn, &record).is_ok() {
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    if let Ok(conn) = db_state.conn.lock() {
+                        let _ = enforce_limits(&conn, &settings);
+                    }
+                    let _ = app_handle.emit("clipboard-updated", ());
+                }
+                continue;
+            }
+
+            // 2. Try reading text or image via arboard
+            let Ok(mut clipboard) = Clipboard::new() else {
+                continue;
+            };
+
+            // Check text
+            if let Ok(text) = clipboard.get_text() {
+                if !text.trim().is_empty() {
+                    let hash = hash_text("text", &text);
+                    if last_change_count.is_none() && last_fallback_hash.as_ref() == Some(&hash) {
+                        continue;
+                    }
+                    last_fallback_hash = Some(hash.clone());
+
+                    let size = text.len() as i64;
+                    let record = NewClipboardRecord {
+                        content_type: ContentType::Text,
+                        content_text: Some(text),
+                        content_image_thumb: None,
+                        content_image_path: None,
+                        content_file_path: None,
+                        content_hash: hash,
+                        source_app: active_app.clone(),
+                        content_size: size,
+                        image_width: None,
+                        image_height: None,
+                    };
+
+                    if let Ok(conn) = db_state.conn.lock() {
+                        if upsert_record(&conn, &record).is_ok() {
+                            let _ = enforce_limits(&conn, &settings);
+                            let _ = app_handle.emit("clipboard-updated", ());
+                        }
+                    }
+                    continue;
+                }
+            }
+
+            // Check image
+            if let Ok(img_data) = clipboard.get_image() {
+                let width = img_data.width as u32;
+                let height = img_data.height as u32;
+                let raw_bytes = img_data.bytes.into_owned();
+                let hash = hash_bytes(&raw_bytes);
+
+                if last_change_count.is_none() && last_fallback_hash.as_ref() == Some(&hash) {
+                    continue;
+                }
+                last_fallback_hash = Some(hash.clone());
+
+                if let Some(rgba_img) =
+                    ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(width, height, raw_bytes.clone())
+                {
+                    // Save full PNG to app_data_dir/images/{hash}.png
+                    let full_path = db_state.images_dir.join(format!("{}.png", hash));
+                    if !full_path.exists() {
+                        let _ = rgba_img.save(&full_path);
+                    }
+
+                    // Generate compressed thumbnail
+                    let max_dim = settings.image_max_thumb_size.max(64);
+                    let thumb_img = image::DynamicImage::ImageRgba8(rgba_img)
+                        .thumbnail(max_dim, max_dim);
+                    let mut thumb_buf = Cursor::new(Vec::new());
+                    let encoder = image::codecs::png::PngEncoder::new(&mut thumb_buf);
+                    let thumb_rgba = thumb_img.to_rgba8();
+                    let _ = encoder.write_image(
+                        thumb_rgba.as_raw(),
+                        thumb_rgba.width(),
+                        thumb_rgba.height(),
+                        image::ExtendedColorType::Rgba8,
+                    );
+
+                    let record = NewClipboardRecord {
+                        content_type: ContentType::Image,
+                        content_text: None,
+                        content_image_thumb: Some(thumb_buf.into_inner()),
+                        content_image_path: Some(full_path.to_string_lossy().to_string()),
+                        content_file_path: None,
+                        content_hash: hash,
+                        source_app: active_app.clone(),
+                        content_size: raw_bytes.len() as i64,
+                        image_width: Some(width),
+                        image_height: Some(height),
+                    };
+
+                    if let Ok(conn) = db_state.conn.lock() {
+                        if upsert_record(&conn, &record).is_ok() {
+                            let _ = enforce_limits(&conn, &settings);
+                            let _ = app_handle.emit("clipboard-updated", ());
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
