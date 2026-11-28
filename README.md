@@ -1,6 +1,6 @@
 # DV-Clipboard
 
-DV-Clipboard is a Windows and macOS clipboard utility that keeps a local history of copied text, images, and file paths. Open the history next to your cursor, find an earlier item, and paste it into the app you were using.
+DV-Clipboard is a Windows and macOS clipboard utility that keeps a local history of copied text, images, and file paths. The popup opens next to the pointer, within the work area of the focused app's display. If the pointer is on a different display, the popup opens near the closest edge of the focused display.
 
 ## Quick start
 
@@ -9,7 +9,13 @@ DV-Clipboard is a Windows and macOS clipboard utility that keeps a local history
 3. Press **Ctrl+Shift+V** on Windows or **⌘⇧V** on macOS, or click the tray/menu bar icon. Type to search, or filter by **Text**, **Images**, or **Files**.
 4. Select an item and press **Enter**. By default, DV-Clipboard returns to the previous app and sends the platform paste shortcut. In **Settings → On Item Selection**, choose **Copy to clipboard only** if you prefer to paste manually.
 
-On Windows, an elevated app can block automatic paste. Press **Ctrl+V** manually if DV-Clipboard reports that it copied the item to the clipboard. On macOS, automatic paste requires Accessibility permission. In **System Settings → Privacy & Security → Accessibility**, enable DV-Clipboard, then recheck the permission in the app's Settings window.
+On Windows, an elevated app can block automatic paste. Press **Ctrl+V** manually if DV-Clipboard reports that it copied the item to the clipboard. On macOS, automatic paste requires Accessibility permission. Click **Open Accessibility Settings** in DV-Clipboard, then enable the app. If it is missing, click **+** and select **DV-Clipboard** from Applications. Returning to the app’s Settings window refreshes the status.
+
+### Filter by source app
+
+Choose **All apps** in the popup or click the app name on a history item. The picker lists the three most recent sources first and lets you search the full history by app name or identifier. Tab to **All apps** and press **Enter** to open the picker. Type to narrow the list, use the arrow keys and press **Enter** to apply, or **Escape** to cancel.
+
+The app filter works together with text search and the content type tabs. Click **×** beside the app name to clear only that filter. When you open the popup from an identifiable app, click **For [app]** to find items copied from that app or previously pasted into it with DV-Clipboard. Click again to show all apps. Destination history starts with this version and stays on this device. Copy-only actions, manual pastes, and pastes into ignored apps do not add destinations. Deleting an item removes its destination history. Each time you reopen the popup it shows all apps. When identical content has been copied more than once, its source is the most recently identified app.
 
 ### Update or troubleshoot Windows
 
@@ -32,6 +38,8 @@ If you see **Windows paste simulation not yet implemented**, quit DV-Clipboard f
 Select the file and click **Copy full path**, or press **Ctrl+Enter** on Windows or **⌘Enter** on macOS. Then paste into the text field. The clipboard contains the absolute path, including the filename and extension, such as `C:\Users\alex\Documents\Quarterly report.pdf` on Windows. In automatic paste mode, DV-Clipboard supplies both the plain-text path and the native file format accepted by Explorer or Finder.
 
 Text items also have **Preview HTML** and **Preview Markdown** actions. Each opens a separate window with rendered and source views.
+
+HTML Preview blocks JavaScript by default. For HTML you trust, click **JS Off** in the preview toolbar to enable scripts for that window. Click **JS On** to stop scripts and reload the preview. Use **Settings → HTML Preview → Allow JavaScript** to change the default for previews without a window-specific choice. The isolated preview can run inline scripts and load HTTPS scripts. Markdown previews continue to render without executing scripts.
 
 ## History and privacy
 

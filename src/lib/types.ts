@@ -34,6 +34,7 @@ export interface AppSettings {
   theme: "system" | "light" | "dark";
   showSourceApp: boolean;
   showTimestamp: boolean;
+  htmlPreviewJavascript: boolean;
   ignoredApps: string[];
   imageMaxThumbSize: number;
   cleanupIntervalMinutes: number;

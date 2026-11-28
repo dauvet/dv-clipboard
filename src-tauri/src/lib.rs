@@ -18,45 +18,54 @@ use storage::database::Database;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, PhysicalPosition,
+    AppHandle, Manager,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-/// Pure helper to compute clamped popup position (in physical pixels) inside a target monitor.
-pub fn compute_popup_position(
-    cursor_x: f64,
-    cursor_y: f64,
-    win_width: f64,
-    win_height: f64,
-    mon_x: f64,
-    mon_y: f64,
-    mon_width: f64,
-    mon_height: f64,
-    scale_factor: f64,
+fn place_popup_axis(
+    pointer: Option<f64>,
+    requested_size: f64,
+    start: f64,
+    available: f64,
+    scale: f64,
 ) -> (f64, f64) {
-    let margin = 10.0 * scale_factor;
-    let offset = 12.0 * scale_factor;
+    // Leave a margin when there is room, even if the window needs to shrink.
+    let margin = (10.0 * scale).min((available - 1.0).max(0.0) / 2.0);
+    let size = requested_size.min(available - 2.0 * margin);
+    let first = start + margin;
+    let last = start + available - margin - size;
 
-    let min_x = mon_x + margin;
-    let max_x = (mon_x + mon_width - win_width - margin).max(min_x);
-    let target_x = (cursor_x - win_width / 2.0).clamp(min_x, max_x);
-
-    let min_y = mon_y + margin;
-    let max_y = (mon_y + mon_height - win_height - margin).max(min_y);
-
-    let below_y = cursor_y + offset;
-    let target_y = if below_y <= max_y {
-        below_y.max(min_y)
+    let position = if let Some(pointer) = pointer {
+        // Project pointers on another display onto the nearest edge of this work area.
+        let anchor = pointer.clamp(start, start + available);
+        let gap = 8.0 * scale;
+        let after = anchor + gap;
+        let before = anchor - gap - size;
+        if after <= last || (before < first && anchor <= start + available / 2.0) {
+            after
+        } else {
+            before
+        }
     } else {
-        // Not enough space below cursor: try above cursor, clamped within monitor
-        (cursor_y - win_height - offset).clamp(min_y, max_y)
+        start + (available - size) / 2.0
     };
 
-    (target_x, target_y)
+    (position.clamp(first, last.max(first)), size)
 }
 
-/// Positions the popup window near the mouse cursor on whichever monitor currently contains the cursor.
-pub fn toggle_popup_at_cursor(app: &AppHandle, from_tray: bool) {
+fn layout_popup(
+    cursor: Option<(f64, f64)>,
+    (width, height): (f64, f64),
+    (area_x, area_y, area_width, area_height): (f64, f64, f64, f64),
+    scale: f64,
+) -> ((f64, f64), (f64, f64)) {
+    let (x, width) = place_popup_axis(cursor.map(|(x, _)| x), width, area_x, area_width, scale);
+    let (y, height) = place_popup_axis(cursor.map(|(_, y)| y), height, area_y, area_height, scale);
+    ((x, y), (width, height))
+}
+
+/// Opens the popup on the focused application's display, or the cursor display if focus is unavailable.
+pub fn toggle_popup(app: &AppHandle, from_tray: bool) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -66,66 +75,64 @@ pub fn toggle_popup_at_cursor(app: &AppHandle, from_tray: bool) {
         return;
     }
 
-    // Capture the active app BEFORE our popup steals focus
     let bridge = platform::create_platform_bridge();
-    bridge.capture_frontmost_app(from_tray);
+    let focused_point = bridge.capture_frontmost_app(from_tray);
+    let primary_monitor = || window.primary_monitor().ok().flatten();
 
-    if let Ok(cursor_pos) = window.cursor_position() {
-        // Find the monitor that actually contains the mouse cursor (supports multi-monitor setups)
-        let target_monitor = window
-            .available_monitors()
-            .ok()
-            .and_then(|monitors| {
-                monitors.into_iter().find(|m| {
-                    let pos = m.position();
-                    let size = m.size();
-                    let x0 = pos.x as f64;
-                    let y0 = pos.y as f64;
-                    let x1 = x0 + size.width as f64;
-                    let y1 = y0 + size.height as f64;
-                    cursor_pos.x >= x0 && cursor_pos.x < x1 && cursor_pos.y >= y0 && cursor_pos.y < y1
-                })
-            })
-            .or_else(|| window.current_monitor().ok().flatten())
-            .or_else(|| window.primary_monitor().ok().flatten());
+    // Tao reports the macOS cursor in pixels at the primary display's scale,
+    // while monitor lookup and window positioning use global AppKit points.
+    let cursor_scale = if cfg!(target_os = "macos") {
+        primary_monitor().map_or(1.0, |monitor| monitor.scale_factor())
+    } else {
+        1.0
+    };
+    let cursor = window.cursor_position().ok()
+        .map(|position| (position.x / cursor_scale, position.y / cursor_scale));
+    let monitor_at = |(x, y)| window.monitor_from_point(x, y).ok().flatten();
 
-        if let Some(monitor) = target_monitor {
-            let work_area = monitor.work_area();
-            let mon_pos = work_area.position;
-            let mon_size = work_area.size;
-            let target_scale = monitor.scale_factor();
+    let target_monitor = focused_point.and_then(monitor_at)
+        .or_else(|| cursor.and_then(monitor_at))
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(primary_monitor);
 
-            // Convert current window size to logical, then scale to target monitor's DPI
-            let current_scale = window.scale_factor().unwrap_or(target_scale);
-            let outer = window
-                .outer_size()
-                .unwrap_or(tauri::PhysicalSize::new((440.0 * current_scale) as u32, (540.0 * current_scale) as u32));
-            let logical_w = outer.width as f64 / current_scale;
-            let logical_h = outer.height as f64 / current_scale;
+    if let Some(monitor) = target_monitor {
+        let target_scale = monitor.scale_factor();
+        let current_scale = window.scale_factor().unwrap_or(target_scale);
+        let size = window.outer_size().ok().map_or(
+            tauri::LogicalSize::new(440.0, 540.0),
+            |size| size.to_logical::<f64>(current_scale),
+        );
+        let work_area = monitor.work_area();
+        let position_scale = if cfg!(target_os = "macos") { 1.0 } else { target_scale };
+        let area_scale = position_scale / target_scale;
+        let area = (
+            f64::from(work_area.position.x) * area_scale,
+            f64::from(work_area.position.y) * area_scale,
+            f64::from(work_area.size.width) * area_scale,
+            f64::from(work_area.size.height) * area_scale,
+        );
+        let desired_size = (size.width * position_scale, size.height * position_scale);
+        let ((x, y), (width, height)) = layout_popup(cursor, desired_size, area, position_scale);
+        let needs_resize = (width, height) != desired_size;
 
-            let max_width = (mon_size.width as f64 - 20.0 * target_scale).max(1.0);
-            let max_height = (mon_size.height as f64 - 20.0 * target_scale).max(1.0);
-            let physical_width = logical_w * target_scale;
-            let physical_height = logical_h * target_scale;
-            let width = physical_width.min(max_width);
-            let height = physical_height.min(max_height);
-            if width < physical_width || height < physical_height {
-                let _ = window.set_size(tauri::LogicalSize::new(width / target_scale, height / target_scale));
+        #[cfg(target_os = "macos")]
+        {
+            if needs_resize {
+                let _ = window.set_size(tauri::LogicalSize::new(width, height));
             }
-
-            let (target_x, target_y) = compute_popup_position(
-                cursor_pos.x,
-                cursor_pos.y,
-                width,
-                height,
-                mon_pos.x as f64,
-                mon_pos.y as f64,
-                mon_size.width as f64,
-                mon_size.height as f64,
-                target_scale,
-            );
-
-            let _ = window.set_position(PhysicalPosition::new(target_x, target_y));
+            let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let position = tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32);
+            let _ = window.set_position(position);
+            if needs_resize || current_scale != target_scale {
+                let size = tauri::PhysicalSize::new(width.floor() as u32, height.floor() as u32);
+                if !platform::windows::set_popup_outer_bounds(&window, position, size) {
+                    let _ = window.set_size(size);
+                    let _ = window.set_position(position);
+                }
+            }
         }
     }
 
@@ -141,7 +148,7 @@ pub fn register_popup_hotkey(app: &AppHandle, hotkey_str: &str) -> Result<(), St
     app.global_shortcut()
         .on_shortcut(shortcut, |app_handle, _shortcut, event| {
             if event.state() == ShortcutState::Pressed {
-                toggle_popup_at_cursor(app_handle, false);
+                toggle_popup(app_handle, false);
             }
         })
         .map_err(|e| format!("Failed to register hotkey '{}': {}", hotkey_str, e))
@@ -155,7 +162,7 @@ pub fn run() {
         if let Some(window) = app.get_webview_window("main").filter(|win| win.is_visible().unwrap_or(false)) {
             let _ = window.set_focus();
         } else {
-            toggle_popup_at_cursor(app, false);
+            toggle_popup(app, false);
         }
     }));
 
@@ -229,11 +236,11 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        toggle_popup_at_cursor(tray.app_handle(), true);
+                        toggle_popup(tray.app_handle(), true);
                     }
                 })
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => toggle_popup_at_cursor(app, true),
+                    "show" => toggle_popup(app, true),
                     "settings" => {
                         let _ = commands::settings::open_settings_window(app.clone());
                     }
@@ -246,6 +253,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::clipboard::get_records,
+            commands::clipboard::get_source_apps,
             commands::clipboard::get_record_by_id,
             commands::clipboard::get_records_count,
             commands::clipboard::toggle_pin,
@@ -253,6 +261,9 @@ pub fn run() {
             commands::clipboard::clear_history,
             commands::clipboard::select_record,
             commands::clipboard::copy_text,
+            commands::clipboard::get_paste_target_app,
+            #[cfg(target_os = "macos")]
+            commands::clipboard::open_accessibility_settings,
             commands::clipboard::check_accessibility_permission,
             commands::clipboard::hide_popup,
             commands::settings::get_settings,
@@ -267,34 +278,73 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::compute_popup_position;
+    use super::layout_popup;
 
     #[test]
-    fn popup_stays_within_primary_monitor_edges() {
-        // Cursor near bottom-right corner of a 1920x1080 monitor (scale 1.0)
-        let (x, y) = compute_popup_position(1900.0, 1060.0, 440.0, 540.0, 0.0, 0.0, 1920.0, 1080.0, 1.0);
-        assert!(x >= 10.0 && x + 440.0 <= 1910.0, "x={x} overflowed");
-        assert!(y >= 10.0 && y + 540.0 <= 1070.0, "y={y} overflowed");
+    fn popup_opens_just_below_and_right_of_the_pointer() {
+        let (position, size) = layout_popup(
+            Some((300.0, 200.0)),
+            (440.0, 540.0),
+            (0.0, 0.0, 1920.0, 1080.0),
+            1.0,
+        );
+        assert_eq!(position, (308.0, 208.0));
+        assert_eq!(size, (440.0, 540.0));
     }
 
     #[test]
-    fn popup_positions_on_second_monitor_with_negative_or_positive_offset() {
-        // Second monitor to the right (x: 1920..3840, y: 0..1080)
-        let (x, y) = compute_popup_position(2500.0, 300.0, 440.0, 540.0, 1920.0, 0.0, 1920.0, 1080.0, 1.0);
-        assert!(x >= 1930.0 && x + 440.0 <= 3830.0, "x={x} not on monitor 2");
-        assert!(y >= 10.0 && y + 540.0 <= 1070.0, "y={y} overflowed monitor 2");
-
-        // Second monitor to the left (x: -1920..0, y: 0..1080)
-        let (lx, ly) = compute_popup_position(-1890.0, 20.0, 440.0, 540.0, -1920.0, 0.0, 1920.0, 1080.0, 1.0);
-        assert!(lx >= -1910.0 && lx + 440.0 <= -10.0, "lx={lx} overflowed left monitor");
-        assert!(ly >= 10.0 && ly + 540.0 <= 1070.0, "ly={ly} overflowed top");
+    fn popup_flips_at_the_right_and_bottom_edges() {
+        let (position, _) = layout_popup(
+            Some((1900.0, 1060.0)),
+            (440.0, 540.0),
+            (0.0, 0.0, 1920.0, 1080.0),
+            1.0,
+        );
+        assert_eq!(position, (1452.0, 512.0));
     }
 
     #[test]
-    fn popup_uses_the_work_area_on_a_scaled_monitor() {
-        // The left 72 px and bottom 60 px are outside the usable desktop.
-        let (x, y) = compute_popup_position(34.0, 1040.0, 660.0, 810.0, 72.0, 0.0, 1848.0, 1020.0, 1.5);
-        assert!(x >= 87.0 && x + 660.0 <= 1905.0);
-        assert!(y >= 15.0 && y + 810.0 <= 1005.0);
+    fn pointer_on_another_display_anchors_to_the_focused_display_edge() {
+        let (position, _) = layout_popup(
+            Some((100.0, -210.0)),
+            (660.0, 810.0),
+            (-1920.0, -300.0, 1920.0, 1000.0),
+            1.5,
+        );
+        assert_eq!(position, (-675.0, -198.0));
+    }
+
+    #[test]
+    fn popup_shrinks_and_stays_within_a_small_work_area() {
+        let area = (72.0, 40.0, 640.0, 460.0);
+        let (position, size) = layout_popup(
+            Some((680.0, 520.0)),
+            (660.0, 810.0),
+            area,
+            1.5,
+        );
+        assert_eq!(position, (87.0, 55.0));
+        assert_eq!(size, (610.0, 430.0));
+    }
+
+    #[test]
+    fn popup_stays_in_bounds_near_every_corner_at_different_scales() {
+        let (x, y, width, height) = (-1280.0, -800.0, 1280.0, 775.0);
+        for scale in [1.0, 1.25, 2.0] {
+            for px in [x - 50.0, x, x + width / 2.0, x + width, x + width + 50.0] {
+                for py in [y - 50.0, y, y + height / 2.0, y + height, y + height + 50.0] {
+                    let ((left, top), (w, h)) =
+                        layout_popup(Some((px, py)), (440.0 * scale, 540.0 * scale), (x, y, width, height), scale);
+                    assert!(left >= x && left + w <= x + width);
+                    assert!(top >= y && top + h <= y + height);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn popup_centers_when_the_pointer_is_unavailable() {
+        let (position, _) = layout_popup(None, (440.0, 540.0), (100.0, 200.0, 1920.0, 1000.0), 1.0);
+        assert_eq!(position, (840.0, 430.0));
     }
 }

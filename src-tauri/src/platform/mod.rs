@@ -20,8 +20,10 @@ pub trait PlatformBridge: Send + Sync {
     /// Returns the bundle ID / process name of the currently active frontmost application.
     fn get_active_app_id(&self) -> Option<String>;
 
-    /// Captures the currently active frontmost application (if not self) before showing popup.
-    fn capture_frontmost_app(&self, from_tray: bool);
+    /// Captures the paste target and returns a point inside its monitor for Tauri's lookup.
+    fn capture_frontmost_app(&self, from_tray: bool) -> Option<(f64, f64)>;
+
+    fn paste_target_app_id(&self) -> Option<String>;
 
     /// Restores the captured application and sends the system paste keystroke.
     fn simulate_paste(&self, app: &tauri::AppHandle, expected_sequence: Option<i64>) -> Result<(), String>;

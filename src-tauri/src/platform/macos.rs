@@ -1,6 +1,17 @@
 use super::PlatformBridge;
+use core_foundation::{
+    base::{CFType, TCFType},
+    dictionary::CFDictionary,
+    number::CFNumber,
+};
+use core_graphics::display::CGDisplay;
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGKeyCode};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+use core_graphics::geometry::CGRect;
+use core_graphics::window::{
+    copy_window_info, kCGNullWindowID, kCGWindowBounds, kCGWindowLayer,
+    kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowOwnerPID,
+};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{
     NSApplicationActivationOptions, NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL,
@@ -20,6 +31,50 @@ static PREVIOUS_APP_PID: AtomicI32 = AtomicI32::new(0);
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
+}
+
+fn front_window_monitor_point(pid: i32) -> Option<(f64, f64)> {
+    let windows = copy_window_info(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    let bounds = windows.iter().find_map(|window| {
+        let window = unsafe { CFType::wrap_under_get_rule(*window) }.downcast::<CFDictionary>()?;
+        let property = |key| {
+            let value = window.find(key)?;
+            Some(unsafe { CFType::wrap_under_get_rule(*value) })
+        };
+        let owner = property(unsafe { kCGWindowOwnerPID }.cast())?
+            .downcast::<CFNumber>()?
+            .to_i32()?;
+        let layer = property(unsafe { kCGWindowLayer }.cast())?
+            .downcast::<CFNumber>()?
+            .to_i32()?;
+        if owner != pid || layer != 0 {
+            return None;
+        }
+        let bounds = property(unsafe { kCGWindowBounds }.cast())?.downcast::<CFDictionary>()?;
+        CGRect::from_dict_representation(&bounds).filter(|bounds| !bounds.is_empty())
+    })?;
+
+    let (_, screen) = CGDisplay::active_displays()
+        .ok()?
+        .into_iter()
+        .map(|id| CGDisplay::new(id).bounds())
+        .filter_map(|screen| {
+            let width = (bounds.origin.x + bounds.size.width)
+                .min(screen.origin.x + screen.size.width)
+                - bounds.origin.x.max(screen.origin.x);
+            let height = (bounds.origin.y + bounds.size.height)
+                .min(screen.origin.y + screen.size.height)
+                - bounds.origin.y.max(screen.origin.y);
+            (width > 0.0 && height > 0.0).then_some((width * height, screen))
+        })
+        .max_by(|(a, _), (b, _)| a.total_cmp(b))?;
+    Some((
+        screen.origin.x + screen.size.width / 2.0,
+        screen.origin.y + screen.size.height / 2.0,
+    ))
 }
 
 fn file_pasteboard_item(path: &str) -> Result<Retained<NSPasteboardItem>, String> {
@@ -112,19 +167,24 @@ impl PlatformBridge for MacOSBridge {
         Some(bundle_id.to_string())
     }
 
-    fn capture_frontmost_app(&self, _from_tray: bool) {
+    fn capture_frontmost_app(&self, _from_tray: bool) -> Option<(f64, f64)> {
         let workspace = NSWorkspace::sharedWorkspace();
-        if let Some(app) = workspace.frontmostApplication() {
-            let pid = app.processIdentifier();
-            let self_pid = std::process::id() as i32;
-            if pid > 0 && pid != self_pid {
-                PREVIOUS_APP_PID.store(pid, Ordering::SeqCst);
-            }
-        }
+        let pid = workspace.frontmostApplication().map_or(0, |app| app.processIdentifier());
+        PREVIOUS_APP_PID.store(if pid == std::process::id() as i32 { 0 } else { pid }, Ordering::SeqCst);
+        front_window_monitor_point(pid)
+    }
+
+    fn paste_target_app_id(&self) -> Option<String> {
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(PREVIOUS_APP_PID.load(Ordering::SeqCst))?;
+        Some(app.bundleIdentifier()?.to_string())
     }
 
     #[allow(deprecated)]
-    fn simulate_paste(&self, _app: &tauri::AppHandle, expected_sequence: Option<i64>) -> Result<(), String> {
+    fn simulate_paste(
+        &self,
+        _app: &tauri::AppHandle,
+        expected_sequence: Option<i64>,
+    ) -> Result<(), String> {
         if !self.has_accessibility_permission() {
             return Err("Accessibility permission is required to paste automatically. Please grant access in System Settings > Privacy & Security > Accessibility.".to_string());
         }
@@ -137,9 +197,16 @@ impl PlatformBridge for MacOSBridge {
         }
         std::thread::sleep(std::time::Duration::from_millis(120));
         if self.get_clipboard_change_count() != expected_sequence {
-            return Err("Clipboard changed before pasting. Select the item again to paste it.".into());
+            return Err(
+                "Clipboard changed before pasting. Select the item again to paste it.".into(),
+            );
         }
 
+        if pid > 0 && NSWorkspace::sharedWorkspace().frontmostApplication()
+            .is_none_or(|app| app.processIdentifier() != pid)
+        {
+            return Err("The paste target lost focus. Select the item again to paste it.".into());
+        }
         let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
             .map_err(|_| "Failed to create CGEventSource".to_string())?;
 
@@ -181,7 +248,9 @@ mod tests {
         // Foundation can normalize Unicode while converting a filesystem path to a URL.
         let decoded_path = file_url.path().unwrap();
         assert_eq!(
-            decoded_path.precomposedStringWithCanonicalMapping().to_string(),
+            decoded_path
+                .precomposedStringWithCanonicalMapping()
+                .to_string(),
             path
         );
     }

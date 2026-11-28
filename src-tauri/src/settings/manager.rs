@@ -18,6 +18,8 @@ pub struct AppSettings {
     pub theme: String,
     pub show_source_app: bool,
     pub show_timestamp: bool,
+    #[serde(default)]
+    pub html_preview_javascript: bool,
     pub ignored_apps: Vec<String>,
     pub image_max_thumb_size: u32,
     pub cleanup_interval_minutes: u64,
@@ -33,10 +35,32 @@ impl Default for AppSettings {
             theme: "system".to_string(),
             show_source_app: true,
             show_timestamp: true,
+            html_preview_javascript: false,
             ignored_apps: Vec::new(),
             image_max_thumb_size: 200,
             cleanup_interval_minutes: 60,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_settings_keep_their_values_and_default_preview_javascript_to_off() {
+        let original = AppSettings {
+            hotkey: "CmdOrCtrl+Alt+V".into(),
+            max_records: 200,
+            ..AppSettings::default()
+        };
+        let mut json = serde_json::to_value(&original).unwrap();
+        json.as_object_mut().unwrap().remove("htmlPreviewJavascript");
+
+        let settings: AppSettings = serde_json::from_value(json).unwrap();
+        assert!(!settings.html_preview_javascript);
+        assert_eq!(settings.hotkey, original.hotkey);
+        assert_eq!(settings.max_records, original.max_records);
     }
 }
 

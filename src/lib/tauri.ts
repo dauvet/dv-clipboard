@@ -5,9 +5,13 @@ export const api = {
   getRecords: (params?: {
     query?: string;
     contentType?: string;
+    sourceApp?: string;
+    relatedApp?: string;
     limit?: number;
     offset?: number;
   }) => invoke<ClipboardRecord[]>("get_records", params ?? {}),
+
+  getSourceApps: () => invoke<string[]>("get_source_apps"),
 
   getRecordById: (id: number) =>
     invoke<ClipboardRecord | null>("get_record_by_id", { id }),
@@ -25,6 +29,9 @@ export const api = {
     invoke<void>("select_record", { id, forceCopyOnly }),
 
   copyText: (text: string) => invoke<void>("copy_text", { text }),
+
+  getPasteTargetApp: () => invoke<string | null>("get_paste_target_app"),
+  openAccessibilitySettings: () => invoke<void>("open_accessibility_settings"),
 
   checkAccessibilityPermission: () =>
     invoke<boolean>("check_accessibility_permission"),

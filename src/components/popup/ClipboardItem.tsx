@@ -24,6 +24,7 @@ interface ClipboardItemProps {
   showSourceApp: boolean;
   showTimestamp: boolean;
   onSelect: (id: number, forceCopyOnly?: boolean) => void;
+  onFilterApp: (app: string) => void;
   onHover: (index: number) => void;
   onTogglePin: (id: number) => void;
   onDelete: (id: number) => void;
@@ -46,6 +47,7 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
     showTimestamp,
     onSelect,
     onHover,
+    onFilterApp,
     onTogglePin,
     onDelete,
     onExecuteAction,
@@ -126,7 +128,11 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
             {showSourceApp && appName && (
               <>
                 <span>·</span>
-                <span className="truncate max-w-[110px]">{appName}</span>
+                <button title={`Filter by ${appName}`} className="truncate max-w-[110px] hover:text-indigo-600 hover:underline"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (record.sourceApp) onFilterApp(record.sourceApp);
+                  }}>{appName}</button>
               </>
             )}
             {record.contentType !== "file" && (

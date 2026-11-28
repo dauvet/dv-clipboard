@@ -42,7 +42,13 @@ function App() {
   if (windowType === "preview") {
     const mode = params.get("mode") === "html" ? "html" : "markdown";
     const recordId = Number(params.get("id") || "0");
-    return <PreviewWindow mode={mode} recordId={recordId} />;
+    return (
+      <PreviewWindow
+        mode={mode}
+        recordId={recordId}
+        defaultHtmlPreviewJavascript={settings?.htmlPreviewJavascript === true}
+      />
+    );
   }
 
   return <PopupContainer />;

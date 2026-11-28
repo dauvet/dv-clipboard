@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::Manager;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND},
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
     System::{
         DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener},
         Ole::DROPEFFECT_COPY,
@@ -22,8 +23,8 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_FOREGROUND,
             GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-            HWND_MESSAGE, MSG, SetForegroundWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-            WM_CLIPBOARDUPDATE,
+            HWND_MESSAGE, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+            WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLIPBOARDUPDATE,
         },
     },
 };
@@ -63,6 +64,27 @@ unsafe extern "system" fn foreground_changed(
             *last = Some(target);
         }
     }
+}
+
+fn process_name(pid: u32) -> Option<String> {
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+
+    let mut path = [0u16; 1024];
+    let mut length = path.len() as u32;
+    let success = unsafe {
+        let success = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length);
+        CloseHandle(process);
+        success
+    };
+    if success == 0 {
+        return None;
+    }
+
+    let path = String::from_utf16_lossy(&path[..length as usize]);
+    Path::new(&path).file_name()?.to_str().map(str::to_owned)
 }
 
 pub struct ClipboardListener {
@@ -171,6 +193,47 @@ fn external_window(window: HWND) -> Option<PasteTarget> {
     })
 }
 
+fn window_monitor_point(window: HWND) -> Option<(f64, f64)> {
+    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+    if monitor.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return None;
+    }
+    let bounds = info.rcMonitor;
+    Some((
+        (f64::from(bounds.left) + f64::from(bounds.right)) / 2.0,
+        (f64::from(bounds.top) + f64::from(bounds.bottom)) / 2.0,
+    ))
+}
+
+pub(crate) fn set_popup_outer_bounds(
+    window: &tauri::WebviewWindow,
+    position: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+) -> bool {
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    // Set the complete outer rectangle, including the invisible border of a shadowed window.
+    unsafe {
+        SetWindowPos(
+            hwnd.0,
+            null_mut(),
+            position.x,
+            position.y,
+            size.width as i32,
+            size.height as i32,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        ) != 0
+    }
+}
+
 impl PasteTarget {
     fn activate(self) -> bool {
         let window = self.handle as HWND;
@@ -260,27 +323,18 @@ impl PlatformBridge for WindowsBridge {
     fn get_active_app_id(&self) -> Option<String> {
         let owner = raw::get_owner().map_or(null_mut(), |owner| owner.as_ptr());
         let pid = window_pid(owner).or_else(|| window_pid(unsafe { GetForegroundWindow() }))?;
-        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if process.is_null() {
-            return None;
-        }
-
-        let mut path = [0u16; 1024];
-        let mut length = path.len() as u32;
-        let success = unsafe {
-            let success = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length);
-            CloseHandle(process);
-            success
-        };
-        if success == 0 {
-            return None;
-        }
-
-        let path = String::from_utf16_lossy(&path[..length as usize]);
-        Path::new(&path).file_name()?.to_str().map(str::to_owned)
+        process_name(pid)
     }
 
-    fn capture_frontmost_app(&self, from_tray: bool) {
+    fn paste_target_app_id(&self) -> Option<String> {
+        let target = (*PASTE_TARGET.lock().ok()?)?;
+        if window_pid(target.handle as HWND) != Some(target.pid) {
+            return None;
+        }
+        process_name(target.pid)
+    }
+
+    fn capture_frontmost_app(&self, from_tray: bool) -> Option<(f64, f64)> {
         let window = unsafe { GetForegroundWindow() };
         let target = external_window(window).or_else(|| {
             if from_tray {
@@ -290,6 +344,18 @@ impl PlatformBridge for WindowsBridge {
             }
         });
         *PASTE_TARGET.lock().unwrap_or_else(|err| err.into_inner()) = target;
+
+        // A tray interaction can put the taskbar in the foreground. Use the tracked app in that case.
+        if let Some(target) = target {
+            let target_window = target.handle as HWND;
+            if window_pid(target_window) == Some(target.pid) {
+                return window_monitor_point(target_window);
+            }
+        }
+        if window_pid(window) == Some(std::process::id()) {
+            return window_monitor_point(window);
+        }
+        None
     }
 
     fn simulate_paste(

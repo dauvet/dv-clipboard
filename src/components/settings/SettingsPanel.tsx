@@ -10,7 +10,7 @@ export const SettingsPanel: React.FC = () => {
   const { settings, saving, fetchSettings, updateSettings } = useSettingsStore();
   const [draft, setDraft] = useState<AppSettings | null>(null);
   const [recordingKey, setRecordingKey] = useState(false);
-  const [hasAccessibility, setHasAccessibility] = useState<boolean>(true);
+  const [hasAccessibility, setHasAccessibility] = useState<boolean | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [ignoredInput, setIgnoredInput] = useState("");
@@ -18,7 +18,17 @@ export const SettingsPanel: React.FC = () => {
 
   useEffect(() => {
     void fetchSettings();
-    if (!isWindows) void api.checkAccessibilityPermission().then(setHasAccessibility);
+    if (isWindows) return;
+    let mounted = true;
+    const refresh = () => void api.checkAccessibilityPermission().then((allowed) => {
+      if (mounted) setHasAccessibility(allowed);
+    }).catch((err) => { if (mounted) setSaveError(String(err)); });
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      mounted = false;
+      window.removeEventListener("focus", refresh);
+    };
   }, [fetchSettings]);
 
   useEffect(() => {
@@ -158,7 +168,7 @@ export const SettingsPanel: React.FC = () => {
             {saveError}
           </div>
         )}
-        {!isWindows && (
+        {!isWindows && hasAccessibility !== null && (
           <div
             className={`flex items-center justify-between p-3.5 rounded-xl border text-xs ${
               hasAccessibility
@@ -181,15 +191,17 @@ export const SettingsPanel: React.FC = () => {
                 <p className="opacity-80 mt-0.5">
                   {hasAccessibility
                     ? "Auto-paste (Cmd+V simulation) is active."
-                    : "Enable DV-Clipboard in System Settings > Privacy & Security > Accessibility for auto-paste."}
+                    : "Enable DV-Clipboard for auto-paste. If it is missing, click + and select DV-Clipboard in Applications."}
                 </p>
               </div>
             </div>
             <button
-              onClick={() => void api.checkAccessibilityPermission().then(setHasAccessibility)}
+              onClick={() => void (hasAccessibility
+                ? api.checkAccessibilityPermission().then(setHasAccessibility)
+                : api.openAccessibilitySettings()).catch((err) => setSaveError(String(err)))}
               className="px-2.5 py-1 rounded-md bg-white/60 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-800 font-medium"
             >
-              Recheck
+              {hasAccessibility ? "Recheck" : "Open Accessibility Settings"}
             </button>
           </div>
         )}
@@ -204,7 +216,7 @@ export const SettingsPanel: React.FC = () => {
             <div>
               <p className="text-sm font-medium">Global Hotkey</p>
               <p className="text-xs text-slate-500">
-                Opens the clipboard popup at your cursor position
+                Opens the clipboard popup on the focused display
               </p>
             </div>
             <button
@@ -285,6 +297,22 @@ export const SettingsPanel: React.FC = () => {
               className="w-24 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-right"
             />
           </div>
+        </section>
+
+        <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">HTML Preview</h2>
+          <label className="flex items-center justify-between gap-4">
+            <div>
+              <span className="text-sm font-medium">Allow JavaScript</span>
+              <p className="text-xs text-slate-500">Enable this for HTML you trust.</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={draft.htmlPreviewJavascript ?? false}
+              onChange={(e) => setDraft({ ...draft, htmlPreviewJavascript: e.target.checked })}
+              className="w-4 h-4 shrink-0 accent-indigo-500"
+            />
+          </label>
         </section>
 
         {/* Appearance & Privacy */}

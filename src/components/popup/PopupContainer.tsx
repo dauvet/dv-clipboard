@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
@@ -15,6 +15,9 @@ import { useClipboardStore } from "../../stores/clipboardStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { ClipboardItem } from "./ClipboardItem";
 
+import { formatAppName } from "../../lib/utils";
+import { SourceAppFilter } from "./SourceAppFilter";
+
 const FILTER_TABS: { label: string; value: ContentType | "all" }[] = [
   { label: "All", value: "all" },
   { label: "Text", value: "text" },
@@ -30,6 +33,9 @@ export const PopupContainer: React.FC = () => {
     loading,
     searchQuery,
     filterType,
+    sourceApp,
+    relatedApp,
+    setSourceApp,
     selectedIndex,
     actionsByType,
     error,
@@ -51,6 +57,16 @@ export const PopupContainer: React.FC = () => {
   const listRef = useRef<HTMLDivElement>(null);
   const focusedRef = useRef(false);
 
+  const [targetApp, setTargetApp] = useState<string | null>(null);
+  const [appsOpen, setAppsOpen] = useState(false);
+  const quickFilterRef = useRef<HTMLButtonElement>(null);
+  const appTriggerRef = useRef<HTMLButtonElement>(null);
+  const chooseApp = useCallback((app: string | null, related = false) => {
+    setAppsOpen(false);
+    setSourceApp(app, related);
+    searchInputRef.current?.focus();
+  }, [setSourceApp]);
+
   // Initial load + event subscriptions
   useEffect(() => {
     void fetchSettings();
@@ -65,6 +81,15 @@ export const PopupContainer: React.FC = () => {
       void fetchSettings();
     });
 
+    let targetRequest = 0;
+    const refreshTarget = () => {
+      const request = ++targetRequest;
+      setTargetApp(null);
+      void api.getPasteTargetApp().then((app) => {
+        if (request === targetRequest) setTargetApp(app);
+      }).catch(() => {});
+    };
+    refreshTarget();
     const appWindow = getCurrentWebviewWindow();
     const unlistenFocus = appWindow.onFocusChanged(({ payload: focused }) => {
       focusedRef.current = focused;
@@ -73,18 +98,25 @@ export const PopupContainer: React.FC = () => {
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
         }, 20);
-        void fetchRecords();
+        refreshTarget();
+        const state = useClipboardStore.getState();
+        if (state.sourceApp || state.relatedApp) setSourceApp(null);
+        else void fetchRecords();
       } else {
+        targetRequest++;
+        setTargetApp(null);
+        setAppsOpen(false);
         void api.hidePopup();
       }
     });
 
     return () => {
+      targetRequest++;
       void unlistenClipboard.then((fn) => fn());
       void unlistenSettings.then((fn) => fn());
       void unlistenFocus.then((fn) => fn());
     };
-  }, [fetchActions, fetchRecords, fetchSettings]);
+  }, [fetchActions, fetchRecords, fetchSettings, setSourceApp]);
 
   // Keyboard navigation
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -157,13 +189,19 @@ export const PopupContainer: React.FC = () => {
         <Search className="w-4 h-4 text-slate-400 shrink-0" />
         <input
           ref={searchInputRef}
+          onKeyDown={(e) => {
+            if (e.key === "Tab" && !e.shiftKey) {
+              e.preventDefault();
+              (quickFilterRef.current ?? appTriggerRef.current)?.focus();
+            }
+          }}
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           aria-label="Search clipboard history"
           placeholder="Search clipboard history..."
           autoFocus
-          className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500"
+          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
         {searchQuery && (
           <button
@@ -184,8 +222,8 @@ export const PopupContainer: React.FC = () => {
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-200/60 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/50">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-1 px-3 py-1.5 border-b border-slate-200/60 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/50">
+        <div className="flex flex-wrap items-center gap-1">
           {FILTER_TABS.map((tab) => (
             <button
               key={tab.value}
@@ -201,6 +239,13 @@ export const PopupContainer: React.FC = () => {
             </button>
           ))}
         </div>
+        {targetApp && <button ref={quickFilterRef} type="button" aria-pressed={relatedApp === targetApp}
+          title={`Items copied from or pasted into ${formatAppName(targetApp)}`}
+          onClick={() => chooseApp(relatedApp === targetApp ? null : targetApp, true)}
+          className={`max-w-28 truncate rounded px-1.5 py-0.5 text-[11px] font-medium ${relatedApp === targetApp ? "bg-indigo-500 text-white" : "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"}`}>
+          For {formatAppName(targetApp)}
+        </button>}
+        <SourceAppFilter value={sourceApp} open={appsOpen} setOpen={setAppsOpen} onChoose={chooseApp} triggerRef={appTriggerRef} />
         <span className="text-[11px] text-slate-400 dark:text-slate-500">
           {records.length}{hasMore ? "+" : ""} items
         </span>
@@ -225,9 +270,10 @@ export const PopupContainer: React.FC = () => {
           <div className="h-full flex flex-col items-center justify-center text-slate-400 dark:text-slate-500 p-6 text-center">
             <Clipboard className="w-10 h-10 mb-2 opacity-40" />
             <p className="text-sm font-medium">
-              {loading ? "Loading history…" : searchQuery || filterType !== "all" ? "No matching items" : "Clipboard history is empty"}
+              {loading ? "Loading history…" : searchQuery || sourceApp || relatedApp || filterType !== "all" ? "No matching items" : "Clipboard history is empty"}
             </p>
-            {!loading && !searchQuery && filterType === "all" && (
+            {!loading && (sourceApp || relatedApp) && <button className="mt-2 text-xs text-indigo-600 dark:text-indigo-300" onClick={() => chooseApp(null)}>Search all apps</button>}
+            {!loading && !relatedApp && !sourceApp && !searchQuery && filterType === "all" && (
               <p className="text-xs mt-1 opacity-75">Copy text, images, or files to see them here</p>
             )}
           </div>
@@ -242,6 +288,7 @@ export const PopupContainer: React.FC = () => {
                 actions={actionsByType[record.contentType] ?? NO_ACTIONS}
                 showSourceApp={settings?.showSourceApp ?? true}
                 showTimestamp={settings?.showTimestamp ?? true}
+                onFilterApp={chooseApp}
                 onSelect={selectRecord}
                 onHover={setSelectedIndex}
                 onTogglePin={togglePin}

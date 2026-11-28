@@ -27,6 +27,7 @@ base64 = "0.22"
 log = "0.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
 core-graphics = "0.24"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSURL", "NSDictionary", "NSEnumerator"] }
@@ -37,6 +38,7 @@ clipboard-win = "5.4"
 tauri-plugin-single-instance = "2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_System_DataExchange",
     "Win32_System_Ole",
     "Win32_System_Threading",

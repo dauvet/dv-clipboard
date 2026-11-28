@@ -6,6 +6,9 @@ interface ClipboardState {
   records: ClipboardRecord[];
   hasMore: boolean;
   searchQuery: string;
+  sourceApp: string | null;
+  relatedApp: string | null;
+  setSourceApp: (app: string | null, related?: boolean) => void;
   filterType: ContentType | "all";
   selectedIndex: number;
   loading: boolean;
@@ -34,6 +37,12 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
   records: [],
   hasMore: false,
   searchQuery: "",
+  sourceApp: null,
+  relatedApp: null,
+  setSourceApp: (app, related = false) => {
+    set({ sourceApp: related ? null : app, relatedApp: related ? app : null, records: [], hasMore: false, selectedIndex: 0 });
+    void get().fetchRecords();
+  },
   filterType: "all",
   selectedIndex: 0,
   loading: false,
@@ -57,11 +66,13 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
   fetchRecords: async () => {
     clearTimeout(searchTimer);
     const request = ++latestRequest;
-    const { searchQuery, filterType, records } = get();
+    const { searchQuery, filterType, sourceApp, relatedApp, records } = get();
     const limit = Math.max(PAGE_SIZE, records.length);
     set({ loading: true });
     try {
       const result = await api.getRecords({
+        sourceApp: sourceApp ?? undefined,
+        relatedApp: relatedApp ?? undefined,
         query: searchQuery || undefined,
         contentType: filterType === "all" ? undefined : filterType,
         limit: limit + 1,
@@ -84,12 +95,14 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
   },
 
   fetchMore: async () => {
-    const { records, hasMore, loading, searchQuery, filterType } = get();
+    const { records, hasMore, loading, searchQuery, filterType, sourceApp, relatedApp } = get();
     if (!hasMore || loading) return;
     const request = ++latestRequest;
     set({ loading: true });
     try {
       const page = await api.getRecords({
+        sourceApp: sourceApp ?? undefined,
+        relatedApp: relatedApp ?? undefined,
         query: searchQuery || undefined,
         contentType: filterType === "all" ? undefined : filterType,
         offset: records.length,

@@ -86,10 +86,21 @@ pub fn upsert_record(conn: &Connection, record: &NewClipboardRecord) -> Result<i
     Ok(conn.last_insert_rowid())
 }
 
+pub fn get_source_apps(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT source_app FROM clipboard_records WHERE source_app IS NOT NULL AND source_app != ''
+         GROUP BY source_app ORDER BY MAX(updated_at) DESC, source_app",
+    )?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    rows.collect()
+}
+
 pub fn get_records(
     conn: &Connection,
     query: Option<&str>,
     content_type: Option<&str>,
+    source_app: Option<&str>,
+    related_app: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<ClipboardRecordDto>> {
@@ -109,6 +120,18 @@ pub fn get_records(
     if let Some(t) = ct {
         sql.push_str(&format!(" AND content_type = ?{}", idx));
         params_vec.push(Box::new(t.to_string()));
+        idx += 1;
+    }
+
+    if let Some(app) = source_app {
+        sql.push_str(&format!(" AND source_app = ?{}", idx));
+        params_vec.push(Box::new(app.to_owned()));
+        idx += 1;
+    }
+
+    if let Some(app) = related_app {
+        sql.push_str(&format!(" AND (source_app = ?{idx} OR id IN (SELECT record_id FROM paste_apps WHERE app = ?{idx}))"));
+        params_vec.push(Box::new(app.to_owned()));
         idx += 1;
     }
 
@@ -258,6 +281,38 @@ mod tests {
         assert_eq!(image_content_hash(&conn, pixels_hash, 1, 2).unwrap(), pixels_hash);
         assert_ne!(image_content_hash(&conn, pixels_hash, 2, 1).unwrap(), pixels_hash);
         assert_ne!(image_content_hash(&conn, pixels_hash, 2, 1).unwrap(), image_content_hash(&conn, pixels_hash, 1, 3).unwrap());
+    }
+
+    #[test]
+    fn source_filter_composes_with_search_type_and_pagination() {
+        let conn = setup_mem_db();
+        conn.execute_batch(
+            "INSERT INTO clipboard_records (source_app, content_type, content_text, content_hash, updated_at)
+             VALUES ('Chrome', 'text', 'link one', 'a', '1'), ('Chrome', 'text', 'link two', 'b', '2'),
+                    ('Chrome Beta', 'text', 'link three', 'c', '3'), ('Chrome', 'image', NULL, 'd', '4'),
+                    (NULL, 'text', 'link four', 'e', '5')",
+        ).unwrap();
+        assert_eq!(get_source_apps(&conn).unwrap(), ["Chrome", "Chrome Beta"]);
+        let page = get_records(&conn, Some("link"), Some("text"), Some("Chrome"), None, 1, 1).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].content_text.as_deref(), Some("link one"));
+    }
+
+    #[test]
+    fn related_app_finds_sources_and_destinations_and_cleans_up_deleted_items() {
+        let conn = setup_mem_db();
+        conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        super::super::database::Database::run_migrations(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO clipboard_records (content_type, content_hash, source_app) VALUES
+                ('text', 'a', 'Slack'), ('text', 'b', 'Chrome'), ('text', 'c', 'Mail');
+             INSERT INTO paste_apps VALUES ('Slack', 1), ('Slack', 2), ('Mail', 2);"
+        ).unwrap();
+        let rows = get_records(&conn, None, None, None, Some("Slack"), 60, 0).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| [1, 2].contains(&r.id)));
+        conn.execute("DELETE FROM clipboard_records WHERE id = 2", []).unwrap();
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM paste_apps", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     }
 
     #[test]

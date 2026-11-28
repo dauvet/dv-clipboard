@@ -974,6 +974,7 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "clipboard-win",
+ "core-foundation",
  "core-graphics 0.24.0",
  "hex",
  "image",

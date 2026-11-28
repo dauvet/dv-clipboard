@@ -13,6 +13,8 @@ pub fn get_records(
     db: State<Database>,
     query: Option<String>,
     content_type: Option<String>,
+    source_app: Option<String>,
+    related_app: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<ClipboardRecordDto>, String> {
@@ -21,10 +23,18 @@ pub fn get_records(
         &conn,
         query.as_deref(),
         content_type.as_deref(),
+        source_app.as_deref(),
+        related_app.as_deref(),
         limit.unwrap_or(200),
         offset.unwrap_or(0),
     )
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_source_apps(db: State<Database>) -> Result<Vec<String>, String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    repository::get_source_apps(&conn).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -180,6 +190,7 @@ fn select_record_blocking(app: AppHandle, id: i64, force_copy_only: Option<bool>
     }
 
     if should_paste {
+        let target = bridge.paste_target_app_id();
         if let Err(err) = bridge.simulate_paste(&app, clipboard_sequence) {
             if cfg!(target_os = "macos") {
                 if let Some(win) = popup {
@@ -189,6 +200,16 @@ fn select_record_blocking(app: AppHandle, id: i64, force_copy_only: Option<bool>
             }
             return Err(err);
         }
+        if let Some(target) = target.filter(|app| !settings.ignored_apps.iter().any(|id| id.eq_ignore_ascii_case(app))) {
+            if let Ok(conn) = db.conn.lock() {
+                if let Err(err) = conn.execute(
+                    "INSERT OR IGNORE INTO paste_apps(app, record_id) SELECT ?1, id FROM clipboard_records WHERE id = ?2",
+                    rusqlite::params![target, id],
+                ) {
+                    log::warn!("Could not save paste destination: {err}");
+                }
+            }
+        }
         if cfg!(target_os = "windows") {
             if let Some(win) = popup {
                 let _ = win.hide();
@@ -197,6 +218,20 @@ fn select_record_blocking(app: AppHandle, id: i64, force_copy_only: Option<bool>
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub fn get_paste_target_app() -> Option<String> {
+    create_platform_bridge().paste_target_app_id()
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn open_accessibility_settings() -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        .status().map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err("Could not open Accessibility settings.".into()) }
 }
 
 #[tauri::command]

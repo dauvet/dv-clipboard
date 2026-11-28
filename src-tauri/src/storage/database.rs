@@ -34,7 +34,7 @@ impl Database {
         })
     }
 
-    fn run_migrations(conn: &Connection) -> Result<()> {
+    pub(super) fn run_migrations(conn: &Connection) -> Result<()> {
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS clipboard_records (
@@ -56,9 +56,17 @@ impl Database {
             );
 
             CREATE UNIQUE INDEX IF NOT EXISTS idx_content_hash ON clipboard_records(content_hash);
+            CREATE INDEX IF NOT EXISTS idx_source_app_updated ON clipboard_records(source_app, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_updated_at ON clipboard_records(updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_content_type ON clipboard_records(content_type);
             CREATE INDEX IF NOT EXISTS idx_is_pinned ON clipboard_records(is_pinned);
+
+            CREATE TABLE IF NOT EXISTS paste_apps (
+                app TEXT NOT NULL,
+                record_id INTEGER NOT NULL REFERENCES clipboard_records(id) ON DELETE CASCADE,
+                PRIMARY KEY(app, record_id)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS idx_paste_record ON paste_apps(record_id);
 
             CREATE TABLE IF NOT EXISTS settings (
                 key         TEXT PRIMARY KEY,
