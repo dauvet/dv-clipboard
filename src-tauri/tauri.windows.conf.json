@@ -16,6 +16,7 @@
     ]
   },
   "bundle": {
+    "active": false,
     "targets": ["nsis"],
     "windows": {
       "nsis": {

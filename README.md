@@ -19,7 +19,7 @@ The app filter works together with text search and the content type tabs. Click 
 
 ### Update or troubleshoot Windows
 
-If you see **Windows paste simulation not yet implemented**, quit DV-Clipboard from the notification area, close any running development copy, and install the current x64 build. Open DV-Clipboard from the Start menu and check that **Settings** shows version **0.1.1** or later. Your clipboard history and settings remain in the same app data directory when upgrading.
+If you see **Windows paste simulation not yet implemented**, quit DV-Clipboard from the notification area, close any running development copy, and launch the current portable x64 executable. Check that **Settings** shows version **0.1.1** or later. Your clipboard history and settings remain in the same app data directory when upgrading.
 
 ### Keyboard shortcuts
 
@@ -52,7 +52,7 @@ HTML Preview blocks JavaScript by default. For HTML you trust, click **JS Off** 
 
 ### Prerequisites
 
-- On Windows, install the Microsoft C++ Build Tools with the **Desktop development with C++** workload. The app uses the Microsoft Edge WebView2 Runtime. The installer can download it when needed.
+- On Windows, install the Microsoft C++ Build Tools with the **Desktop development with C++** workload. The app uses the Microsoft Edge WebView2 Runtime. Windows 11 normally includes this runtime.
 - On macOS, install Xcode Command Line Tools with `xcode-select --install` if needed.
 - Node.js 22.12 or later from a supported release line, with npm.
 - A current stable Rust toolchain with Cargo.
@@ -68,7 +68,7 @@ npm run tauri -- dev
 
 The Tauri command starts Vite on port 1420 and launches the desktop app. Native clipboard, tray, and shortcut features require the Tauri runtime.
 
-### Build a Windows installer
+### Build the portable Windows app
 
 On Windows x64, run from the repository root after `npm ci`:
 
@@ -76,7 +76,7 @@ On Windows x64, run from the repository root after `npm ci`:
 npm run tauri -- build --target x86_64-pc-windows-msvc
 ```
 
-The per-user NSIS installer is generated under `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. Local builds without a code-signing certificate produce unsigned installers.
+Copy `src-tauri/target/x86_64-pc-windows-msvc/release/dv-clipboard.exe` to the Windows 11 x64 PC and double-click it. Look for the notification area icon or press **Ctrl+Shift+V**. Windows builds produce a standalone executable by default. History and settings use the current Windows user's app data directory, even when the executable is moved.
 
 ### Build a macOS application bundle
 
