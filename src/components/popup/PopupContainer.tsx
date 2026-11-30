@@ -8,7 +8,7 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { defaultHotkey, formatHotkey, isWindows, primaryModifier } from "../../lib/platform";
+import { defaultAllAppsHotkey, defaultHotkey, formatHotkey, isWindows, primaryModifier } from "../../lib/platform";
 import { api } from "../../lib/tauri";
 import type { ActionInfo, ContentType } from "../../lib/types";
 import { useClipboardStore } from "../../stores/clipboardStore";
@@ -28,9 +28,9 @@ const NO_ACTIONS: ActionInfo[] = [];
 
 export const PopupContainer: React.FC = () => {
   const {
-    records,
+    records: storedRecords,
     hasMore,
-    loading,
+    loading: loadingRecords,
     searchQuery,
     filterType,
     sourceApp,
@@ -55,9 +55,12 @@ export const PopupContainer: React.FC = () => {
   const { settings, fetchSettings } = useSettingsStore();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const focusedRef = useRef(false);
 
   const [targetApp, setTargetApp] = useState<string | null>(null);
+  const [filterByApp, setFilterByApp] = useState(true);
+  const [resolvingTarget, setResolvingTarget] = useState(false);
+  const records = resolvingTarget ? [] : storedRecords;
+  const loading = resolvingTarget || loadingRecords;
   const [appsOpen, setAppsOpen] = useState(false);
   const quickFilterRef = useRef<HTMLButtonElement>(null);
   const appTriggerRef = useRef<HTMLButtonElement>(null);
@@ -73,8 +76,21 @@ export const PopupContainer: React.FC = () => {
     void fetchRecords();
     void fetchActions();
 
-    const unlistenClipboard = listen("clipboard-updated", () => {
-      if (focusedRef.current) void fetchRecords();
+    let disposed = false;
+    let refreshing = false;
+    let dirty = false;
+    const unlistenClipboard = listen("clipboard-updated", async () => {
+      dirty = true;
+      if (refreshing || disposed) return;
+      refreshing = true;
+      try {
+        while (dirty && !disposed) {
+          dirty = false;
+          await fetchRecords();
+        }
+      } finally {
+        refreshing = false;
+      }
     });
 
     const unlistenSettings = listen("settings-updated", () => {
@@ -82,26 +98,26 @@ export const PopupContainer: React.FC = () => {
     });
 
     let targetRequest = 0;
-    const refreshTarget = () => {
+    const applyDefaultAppFilter = async () => {
       const request = ++targetRequest;
       setTargetApp(null);
-      void api.getPasteTargetApp().then((app) => {
-        if (request === targetRequest) setTargetApp(app);
-      }).catch(() => {});
+      setResolvingTarget(true);
+      const context = await api.getPopupContext().catch(() => null);
+      if (request !== targetRequest) return;
+      const scoped = context?.filterByApp ?? true;
+      setFilterByApp(scoped);
+      setTargetApp(context?.targetApp ?? null);
+      setSourceApp(scoped ? context?.targetApp ?? null : null, true);
+      setResolvingTarget(false);
     };
-    refreshTarget();
     const appWindow = getCurrentWebviewWindow();
     const unlistenFocus = appWindow.onFocusChanged(({ payload: focused }) => {
-      focusedRef.current = focused;
       if (focused) {
         setTimeout(() => {
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
         }, 20);
-        refreshTarget();
-        const state = useClipboardStore.getState();
-        if (state.sourceApp || state.relatedApp) setSourceApp(null);
-        else void fetchRecords();
+        void applyDefaultAppFilter();
       } else {
         targetRequest++;
         setTargetApp(null);
@@ -111,6 +127,7 @@ export const PopupContainer: React.FC = () => {
     });
 
     return () => {
+      disposed = true;
       targetRequest++;
       void unlistenClipboard.then((fn) => fn());
       void unlistenSettings.then((fn) => fn());
@@ -247,7 +264,7 @@ export const PopupContainer: React.FC = () => {
         </button>}
         <SourceAppFilter value={sourceApp} open={appsOpen} setOpen={setAppsOpen} onChoose={chooseApp} triggerRef={appTriggerRef} />
         <span className="text-[11px] text-slate-400 dark:text-slate-500">
-          {records.length}{hasMore ? "+" : ""} items
+          {!resolvingTarget && `${records.length}${hasMore ? "+" : ""} items`}
         </span>
       </div>
 
@@ -341,7 +358,9 @@ export const PopupContainer: React.FC = () => {
           </span>
         </div>
         <span className="shrink-0 font-mono text-[10px] opacity-75">
-          {formatHotkey(settings?.hotkey ?? defaultHotkey)}
+          {formatHotkey(filterByApp
+            ? settings?.hotkey ?? defaultHotkey
+            : settings?.allAppsHotkey ?? defaultAllAppsHotkey)}
         </span>
       </div>
     </div>

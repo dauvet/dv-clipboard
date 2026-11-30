@@ -13,3 +13,5 @@
 | Test | Rust unit test cùng module trong `#[cfg(test)] mod tests`, tên mô tả hành vi. Có SQLite in-memory cho query, test hình học popup, settings cũ và registry. Test clipboard Windows `#[ignore]` cần desktop tương tác và thay nội dung clipboard. | `src-tauri/src/storage/repository.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/settings/manager.rs`, `src-tauri/src/actions/registry.rs`, `src-tauri/src/platform/windows.rs` |
 
 Frontend test runner và lint command riêng: [TBD / Chưa xác định]. `package.json` có build chạy `tsc && vite build`. `README.md` có checklist kiểm thử thủ công theo OS.
+
+Windows có regression test trong `src-tauri/src/clipboard/monitor/burst_test.rs`. Test mặc định giữ khóa SQLite trong lúc xếp hàng text. Test `windows_burst_reaches_sqlite_in_order` dùng clipboard của window station riêng, cần quyền tạo station và chạy riêng bằng `--ignored`.

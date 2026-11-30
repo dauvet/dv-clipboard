@@ -1,5 +1,8 @@
-use rusqlite::{params, Connection, OptionalExtension, Result};
+use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
+use tauri_plugin_global_shortcut::Shortcut;
+
+const ALL_APPS_HOTKEY: &str = "CmdOrCtrl+Alt+V";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,6 +17,8 @@ pub struct AppSettings {
     pub max_records: i64,
     pub max_age_days: i64,
     pub hotkey: String,
+    #[serde(default)]
+    pub all_apps_hotkey: String,
     pub paste_mode: PasteMode,
     pub theme: String,
     pub show_source_app: bool,
@@ -31,6 +36,7 @@ impl Default for AppSettings {
             max_records: 500,
             max_age_days: 30,
             hotkey: "CmdOrCtrl+Shift+V".to_string(),
+            all_apps_hotkey: ALL_APPS_HOTKEY.into(),
             paste_mode: PasteMode::Paste,
             theme: "system".to_string(),
             show_source_app: true,
@@ -55,16 +61,41 @@ mod tests {
             ..AppSettings::default()
         };
         let mut json = serde_json::to_value(&original).unwrap();
-        json.as_object_mut().unwrap().remove("htmlPreviewJavascript");
+        json.as_object_mut()
+            .unwrap()
+            .remove("htmlPreviewJavascript");
+        json.as_object_mut().unwrap().remove("allAppsHotkey");
 
-        let settings: AppSettings = serde_json::from_value(json).unwrap();
+        let settings = settings_from_json(&json.to_string());
         assert!(!settings.html_preview_javascript);
         assert_eq!(settings.hotkey, original.hotkey);
         assert_eq!(settings.max_records, original.max_records);
+        assert_ne!(
+            settings.hotkey.parse::<Shortcut>().unwrap().id(),
+            settings.all_apps_hotkey.parse::<Shortcut>().unwrap().id(),
+        );
+
+        let settings = AppSettings::default();
+        let saved = settings_from_json(&serde_json::to_string(&settings).unwrap());
+        assert_eq!(saved.hotkey, settings.hotkey);
+        assert_eq!(saved.all_apps_hotkey, settings.all_apps_hotkey);
     }
 }
 
 const SETTINGS_KEY: &str = "app_settings";
+
+fn settings_from_json(json: &str) -> AppSettings {
+    let mut settings: AppSettings = serde_json::from_str(json).unwrap_or_default();
+    if settings.all_apps_hotkey.is_empty() {
+        let default = ALL_APPS_HOTKEY.parse::<Shortcut>().ok();
+        settings.all_apps_hotkey = if settings.hotkey.parse::<Shortcut>().ok() == default {
+            "CmdOrCtrl+Alt+Shift+V".into()
+        } else {
+            ALL_APPS_HOTKEY.into()
+        };
+    }
+    settings
+}
 
 pub fn load_settings(conn: &Connection) -> Result<AppSettings> {
     let raw: Option<String> = conn
@@ -76,7 +107,7 @@ pub fn load_settings(conn: &Connection) -> Result<AppSettings> {
         .optional()?;
 
     match raw {
-        Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
+        Some(json) => Ok(settings_from_json(&json)),
         None => {
             let defaults = AppSettings::default();
             save_settings(conn, &defaults)?;

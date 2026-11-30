@@ -30,7 +30,7 @@ export const api = {
 
   copyText: (text: string) => invoke<void>("copy_text", { text }),
 
-  getPasteTargetApp: () => invoke<string | null>("get_paste_target_app"),
+  getPopupContext: () => invoke<{ targetApp: string | null; filterByApp: boolean }>("get_popup_context"),
   openAccessibilitySettings: () => invoke<void>("open_accessibility_settings"),
 
   checkAccessibilityPermission: () =>

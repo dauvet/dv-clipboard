@@ -220,9 +220,19 @@ fn select_record_blocking(app: AppHandle, id: i64, force_copy_only: Option<bool>
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PopupContext {
+    target_app: Option<String>,
+    filter_by_app: bool,
+}
+
 #[tauri::command]
-pub fn get_paste_target_app() -> Option<String> {
-    create_platform_bridge().paste_target_app_id()
+pub fn get_popup_context() -> PopupContext {
+    PopupContext {
+        target_app: create_platform_bridge().paste_target_app_id(),
+        filter_by_app: crate::FILTER_POPUP_BY_APP.load(std::sync::atomic::Ordering::Acquire),
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -102,10 +102,10 @@ impl PlatformBridge for MacOSBridge {
         Some(pasteboard.changeCount() as i64)
     }
 
-    fn is_sensitive_clipboard(&self) -> bool {
+    fn is_sensitive_clipboard(&self) -> Option<bool> {
         let pasteboard = NSPasteboard::generalPasteboard();
         let Some(types) = pasteboard.types() else {
-            return false;
+            return Some(false);
         };
 
         let sensitive_markers = [
@@ -118,10 +118,10 @@ impl PlatformBridge for MacOSBridge {
         for marker in sensitive_markers {
             let ns_marker = NSString::from_str(marker);
             if types.containsObject(&ns_marker) {
-                return true;
+                return Some(true);
             }
         }
-        false
+        Some(false)
     }
 
     fn read_file_paths(&self) -> Vec<String> {
@@ -167,9 +167,13 @@ impl PlatformBridge for MacOSBridge {
         Some(bundle_id.to_string())
     }
 
+    fn foreground_app_pid(&self) -> Option<u32> {
+        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        u32::try_from(app.processIdentifier()).ok().filter(|&pid| pid != 0)
+    }
+
     fn capture_frontmost_app(&self, _from_tray: bool) -> Option<(f64, f64)> {
-        let workspace = NSWorkspace::sharedWorkspace();
-        let pid = workspace.frontmostApplication().map_or(0, |app| app.processIdentifier());
+        let pid = self.foreground_app_pid().unwrap_or_default() as i32;
         PREVIOUS_APP_PID.store(if pid == std::process::id() as i32 { 0 } else { pid }, Ordering::SeqCst);
         front_window_monitor_point(pid)
     }

@@ -12,13 +12,14 @@ use clipboard::monitor::{start_clipboard_monitor, ClipboardIgnoreFlag};
 use commands::actions::ActionRegistryState;
 use settings::manager::load_settings;
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use storage::cleanup::enforce_limits;
 use storage::database::Database;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager,
+    AppHandle, Emitter, Manager,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -64,8 +65,11 @@ fn layout_popup(
     ((x, y), (width, height))
 }
 
+static FILTER_POPUP_BY_APP: AtomicBool = AtomicBool::new(true);
+struct PopupHotkeys(Mutex<[Option<Shortcut>; 2]>);
+
 /// Opens the popup on the focused application's display, or the cursor display if focus is unavailable.
-pub fn toggle_popup(app: &AppHandle, from_tray: bool) {
+pub fn toggle_popup(app: &AppHandle, from_tray: bool, filter_by_app: bool) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -77,6 +81,7 @@ pub fn toggle_popup(app: &AppHandle, from_tray: bool) {
 
     let bridge = platform::create_platform_bridge();
     let focused_point = bridge.capture_frontmost_app(from_tray);
+    FILTER_POPUP_BY_APP.store(filter_by_app, Ordering::Release);
     let primary_monitor = || window.primary_monitor().ok().flatten();
 
     // Tao reports the macOS cursor in pixels at the primary display's scale,
@@ -140,20 +145,6 @@ pub fn toggle_popup(app: &AppHandle, from_tray: bool) {
     let _ = window.set_focus();
 }
 
-pub fn register_popup_hotkey(app: &AppHandle, hotkey_str: &str) -> Result<(), String> {
-    let shortcut: Shortcut = hotkey_str
-        .parse()
-        .map_err(|e| format!("Invalid hotkey '{}': {:?}", hotkey_str, e))?;
-
-    app.global_shortcut()
-        .on_shortcut(shortcut, |app_handle, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed {
-                toggle_popup(app_handle, false);
-            }
-        })
-        .map_err(|e| format!("Failed to register hotkey '{}': {}", hotkey_str, e))
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -162,13 +153,34 @@ pub fn run() {
         if let Some(window) = app.get_webview_window("main").filter(|win| win.is_visible().unwrap_or(false)) {
             let _ = window.set_focus();
         } else {
-            toggle_popup(app, false);
+            toggle_popup(app, false, true);
         }
     }));
 
     builder
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            let hotkeys = app.state::<PopupHotkeys>();
+            let bindings = *hotkeys.0.lock().unwrap_or_else(|err| err.into_inner());
+            let Some(index) = bindings.iter().position(|key| *key == Some(*shortcut)) else {
+                return;
+            };
+            let Some(pid) = platform::create_platform_bridge().foreground_app_pid() else {
+                return;
+            };
+            if pid != std::process::id() {
+                toggle_popup(app, false, index == 0);
+            } else if let Some(settings) = app.get_webview_window("settings")
+                && settings.is_focused().unwrap_or(false)
+            {
+                // Registered shortcuts may reach this callback instead of WebView keydown.
+                let field = if index == 0 { "hotkey" } else { "allAppsHotkey" };
+                let _ = app.emit_to("settings", "settings-shortcut-pressed", field);
+            }
+        }).build())
         .setup(|app| {
             // Keep app out of macOS Dock (menu bar utility mode)
             #[cfg(target_os = "macos")]
@@ -188,6 +200,7 @@ pub fn run() {
             };
 
             app.manage(db);
+            app.manage(clipboard::monitor::IgnoredApps(Mutex::new(initial_settings.ignored_apps.clone())));
 
             let ignore_flag = Arc::new(Mutex::new(None));
             app.manage(ClipboardIgnoreFlag(ignore_flag.clone()));
@@ -198,9 +211,14 @@ pub fn run() {
             registry.register(Box::new(PreviewMarkdownAction));
             app.manage(ActionRegistryState(Mutex::new(registry)));
 
-            // Register global hotkey (default: CmdOrCtrl+Shift+V)
-            if let Err(e) = register_popup_hotkey(app.handle(), &initial_settings.hotkey) {
-                log::error!("Hotkey registration failed: {}", e);
+            app.manage(PopupHotkeys(Mutex::new([
+                initial_settings.hotkey.parse().ok(),
+                initial_settings.all_apps_hotkey.parse().ok(),
+            ])));
+            for key in [&initial_settings.hotkey, &initial_settings.all_apps_hotkey] {
+                if let Err(err) = app.global_shortcut().register(key.as_str()) {
+                    log::error!("Could not register shortcut {key}: {err}");
+                }
             }
 
             // Start clipboard monitor thread
@@ -236,13 +254,18 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        toggle_popup(tray.app_handle(), true);
+                        toggle_popup(tray.app_handle(), true, true);
                     }
                 })
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => toggle_popup(app, true),
+                    "show" => toggle_popup(app, true, true),
                     "settings" => {
-                        let _ = commands::settings::open_settings_window(app.clone());
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(err) = commands::settings::open_settings_window(app).await {
+                                log::warn!("Could not open Settings: {err}");
+                            }
+                        });
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -261,7 +284,7 @@ pub fn run() {
             commands::clipboard::clear_history,
             commands::clipboard::select_record,
             commands::clipboard::copy_text,
-            commands::clipboard::get_paste_target_app,
+            commands::clipboard::get_popup_context,
             #[cfg(target_os = "macos")]
             commands::clipboard::open_accessibility_settings,
             commands::clipboard::check_accessibility_permission,

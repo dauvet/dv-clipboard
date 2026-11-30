@@ -30,6 +30,7 @@ export interface AppSettings {
   maxRecords: number;
   maxAgeDays: number;
   hotkey: string;
+  allAppsHotkey: string;
   pasteMode: PasteMode;
   theme: "system" | "light" | "dark";
   showSourceApp: boolean;

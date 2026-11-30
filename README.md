@@ -15,7 +15,7 @@ On Windows, an elevated app can block automatic paste. Press **Ctrl+V** manually
 
 Choose **All apps** in the popup or click the app name on a history item. The picker lists the three most recent sources first and lets you search the full history by app name or identifier. Tab to **All apps** and press **Enter** to open the picker. Type to narrow the list, use the arrow keys and press **Enter** to apply, or **Escape** to cancel.
 
-The app filter works together with text search and the content type tabs. Click **×** beside the app name to clear only that filter. When you open the popup from an identifiable app, click **For [app]** to find items copied from that app or previously pasted into it with DV-Clipboard. Click again to show all apps. Destination history starts with this version and stays on this device. Copy-only actions, manual pastes, and pastes into ignored apps do not add destinations. Deleting an item removes its destination history. Each time you reopen the popup it shows all apps. When identical content has been copied more than once, its source is the most recently identified app.
+The app filter works together with text search and the content type tabs. Click **×** beside the app name to clear only that filter. When you open the popup with the Focused app shortcut or tray, **For [app]** is active by default if DV-Clipboard can identify the previously focused app. The list shows items copied from that app or previously pasted into it with DV-Clipboard. Click **For [app]** again to show all apps. The All apps shortcut opens the full history directly. Change either shortcut in **Settings → Shortcut & Behavior**. If DV-Clipboard cannot identify the app, the popup opens on all apps. Destination history starts with this version and stays on this device. Copy-only actions, manual pastes, and pastes into ignored apps do not add destinations. Deleting an item removes its destination history. When identical content has been copied more than once, its source is the most recently identified app.
 
 ### Update or troubleshoot Windows
 
@@ -25,7 +25,8 @@ If you see **Windows paste simulation not yet implemented**, quit DV-Clipboard f
 
 | Windows | macOS | Action |
 | --- | --- | --- |
-| **Ctrl+Shift+V** | **⌘⇧V** | Open or hide the popup. The global shortcut is configurable. |
+| **Ctrl+Shift+V** | **⌘⇧V** | Open focused app history from another app. |
+| **Ctrl+Alt+V** | **⌘⌥V** | Open all-app history from another app. |
 | **↑ / ↓** | **↑ / ↓** | Move through the current results. |
 | **Enter** | **Enter** | Use the selected item according to the current paste mode. |
 | **Ctrl+Enter** or **Alt+Enter** | **⌘Enter** or **⌥Enter** | Copy the selected item to the clipboard. |

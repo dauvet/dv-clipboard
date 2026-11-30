@@ -1,6 +1,7 @@
 export const isWindows = /Windows/i.test(navigator.userAgent);
 export const primaryModifier = isWindows ? "Ctrl+" : "⌘";
 export const defaultHotkey = "CmdOrCtrl+Shift+V";
+export const defaultAllAppsHotkey = "CmdOrCtrl+Alt+V";
 
 export function formatHotkey(hotkey: string): string {
   const windowsLabels: Record<string, string> = {

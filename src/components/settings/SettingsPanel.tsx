@@ -1,20 +1,58 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { listen } from "@tauri-apps/api/event";
 import { Check, Keyboard, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { formatHotkey, isWindows } from "../../lib/platform";
 import { api } from "../../lib/tauri";
 import type { AppSettings, PasteMode } from "../../lib/types";
 import { useSettingsStore } from "../../stores/settingsStore";
 
+type ShortcutField = "hotkey" | "allAppsHotkey";
+
 export const SettingsPanel: React.FC = () => {
   const { settings, saving, fetchSettings, updateSettings } = useSettingsStore();
   const [draft, setDraft] = useState<AppSettings | null>(null);
-  const [recordingKey, setRecordingKey] = useState(false);
+  const [recordingKey, setRecordingKey] = useState<ShortcutField | null>(null);
+  const recordingField = useRef<ShortcutField | null>(null);
+  const [shortcutListenerReady, setShortcutListenerReady] = useState(false);
   const [hasAccessibility, setHasAccessibility] = useState<boolean | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [ignoredInput, setIgnoredInput] = useState("");
   const [version, setVersion] = useState<string>();
+
+  const changeRecordingField = useCallback((field: ShortcutField | null) => {
+    recordingField.current = field;
+    setRecordingKey(field);
+  }, []);
+
+  const recordShortcut = useCallback((shortcut: string) => {
+    const field = recordingField.current;
+    if (!field) return;
+    setDraft((prev) => prev ? { ...prev, [field]: shortcut } : prev);
+    changeRecordingField(null);
+  }, [changeRecordingField]);
+
+  useEffect(() => {
+    let disposed = false;
+    const cancelRecording = () => changeRecordingField(null);
+    const listener = listen<ShortcutField>("settings-shortcut-pressed", ({ payload }) => {
+      if (disposed) return;
+      const shortcut = useSettingsStore.getState().settings?.[payload];
+      if (shortcut) recordShortcut(shortcut);
+    }, { target: { kind: "WebviewWindow", label: "settings" } });
+    void listener.then(() => {
+      if (!disposed) setShortcutListenerReady(true);
+    }).catch((err) => {
+      if (!disposed) setSaveError(String(err));
+    });
+    window.addEventListener("blur", cancelRecording);
+    return () => {
+      disposed = true;
+      window.removeEventListener("blur", cancelRecording);
+      void listener.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [changeRecordingField, recordShortcut]);
 
   useEffect(() => {
     void fetchSettings();
@@ -74,11 +112,12 @@ export const SettingsPanel: React.FC = () => {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!recordingField.current) return;
       e.preventDefault();
       e.stopPropagation();
 
       if (e.key === "Escape") {
-        setRecordingKey(false);
+        changeRecordingField(null);
         return;
       }
 
@@ -96,14 +135,12 @@ export const SettingsPanel: React.FC = () => {
       if (!mappedKey) return;
 
       parts.push(mappedKey);
-      const nextHotkey = parts.join("+");
-      setDraft((prev) => (prev ? { ...prev, hotkey: nextHotkey } : prev));
-      setRecordingKey(false);
+      recordShortcut(parts.join("+"));
     };
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [recordingKey]);
+  }, [recordingKey, changeRecordingField, recordShortcut]);
 
   const handleSave = async () => {
     if (!draft) return;
@@ -212,27 +249,33 @@ export const SettingsPanel: React.FC = () => {
             Shortcut & Behavior
           </h2>
 
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium">Global Hotkey</p>
-              <p className="text-xs text-slate-500">
-                Opens the clipboard popup on the focused display
-              </p>
+          {([
+            ["hotkey", "Focused app shortcut", "Open history for the app you are using"],
+            ["allAppsHotkey", "All apps shortcut", "Open the full clipboard history"],
+          ] as const).map(([field, label, description]) => (
+            <div key={field} className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium">{label}</p>
+                <p className="text-xs text-slate-500">{description}</p>
+              </div>
+              <button
+                type="button"
+                aria-label={`${label}: ${formatHotkey(draft[field])}`}
+                aria-pressed={recordingKey === field}
+                disabled={!shortcutListenerReady}
+                onClick={() => changeRecordingField(recordingField.current === field ? null : field)}
+                onBlur={() => changeRecordingField(null)}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
+                  recordingKey === field
+                    ? "border-indigo-500 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
+                    : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                }`}
+              >
+                <Keyboard className="w-3.5 h-3.5" />
+                {recordingKey === field ? "Press shortcut (Esc to cancel)..." : formatHotkey(draft[field])}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setRecordingKey((v) => !v)}
-              onBlur={() => setRecordingKey(false)}
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-colors ${
-                recordingKey
-                  ? "border-indigo-500 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
-                  : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              }`}
-            >
-              <Keyboard className="w-3.5 h-3.5" />
-              {recordingKey ? "Press shortcut (Esc to cancel)..." : formatHotkey(draft.hotkey)}
-            </button>
-          </div>
+          ))}
 
           <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
             <div>

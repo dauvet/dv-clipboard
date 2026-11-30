@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::Manager;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND},
+    Foundation::{CloseHandle, HWND, WAIT_FAILED, WAIT_TIMEOUT},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
     System::{
         DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener},
@@ -22,9 +22,10 @@ use windows_sys::Win32::{
         },
         WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_FOREGROUND,
-            GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-            HWND_MESSAGE, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-            WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLIPBOARDUPDATE,
+            GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, HWND_MESSAGE, MSG,
+            MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
+            QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+            WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLIPBOARDUPDATE, WM_QUIT,
         },
     },
 };
@@ -49,6 +50,8 @@ static PRIVACY_FORMATS: LazyLock<(Option<u32>, Option<u32>)> = LazyLock::new(|| 
         raw::register_format("CanIncludeInClipboardHistory").map(|id| id.get()),
     )
 });
+static PNG_FORMAT: LazyLock<Option<u32>> =
+    LazyLock::new(|| raw::register_format("PNG").map(|id| id.get()));
 
 unsafe extern "system" fn foreground_changed(
     _hook: HWINEVENTHOOK,
@@ -139,16 +142,47 @@ impl ClipboardListener {
         Ok(listener)
     }
 
-    pub fn wait(&self) -> bool {
+    pub fn wait(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
         let mut message = MSG::default();
         // The foreground hook and clipboard notifications share this thread's message queue.
-        while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
-            if message.hwnd == self.window && message.message == WM_CLIPBOARDUPDATE {
+        // Wait with a bounded timeout so missed WM_CLIPBOARDUPDATE events still get caught via sequence polling.
+        loop {
+            let mut got_update = false;
+            while unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                if message.message == WM_QUIT {
+                    return false;
+                }
+                if message.hwnd == self.window && message.message == WM_CLIPBOARDUPDATE {
+                    got_update = true;
+                } else {
+                    unsafe { DispatchMessageW(&message) };
+                }
+            }
+            if got_update {
                 return true;
             }
-            unsafe { DispatchMessageW(&message) };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return true;
+            }
+            let wait_ms = remaining.as_millis().min(u128::from(u32::MAX - 1)) as u32;
+            let status = unsafe {
+                MsgWaitForMultipleObjectsEx(
+                    0,
+                    std::ptr::null(),
+                    wait_ms,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                )
+            };
+            if status == WAIT_FAILED {
+                return false;
+            }
+            if status == WAIT_TIMEOUT {
+                return true;
+            }
         }
-        false
     }
 }
 
@@ -278,38 +312,159 @@ fn write_explorer_clipboard(path: &str, owner: HWND) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
+pub(crate) enum CaptureAttempt {
+    Idle,
+    Captured(crate::clipboard::monitor::Capture),
+    Retry(Option<i64>),
+}
+
+fn history_excluded() -> Result<bool, ()> {
+    // Caller holds the clipboard open for the complete privacy check and text/file read.
+    let (excluded, history) = *PRIVACY_FORMATS;
+    if excluded.is_some_and(raw::is_format_avail) {
+        return Ok(true);
+    }
+    let Some(history) = history.filter(|id| raw::is_format_avail(*id)) else {
+        return Ok(false);
+    };
+    let mut value = [0u8; 4];
+    match raw::get(history, &mut value) {
+        Ok(4) => Ok(u32::from_le_bytes(value) == 0),
+        Ok(_) => Ok(true),
+        Err(_) => Err(()),
+    }
+}
+
+fn read_unicode_text() -> Result<Option<String>, ()> {
+    if raw::size(formats::CF_UNICODETEXT).is_none() {
+        // Distinguish a genuinely empty 0-byte buffer from a transient GetClipboardData failure.
+        if raw::get_clipboard_data(formats::CF_UNICODETEXT).is_err() {
+            return Err(());
+        }
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    raw::get_string(&mut bytes).map_err(|_| ())?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+    Ok((!text.trim().is_empty()).then_some(text))
+}
+
+fn has_supported_image_format() -> bool {
+    raw::is_format_avail(formats::CF_DIB)
+        || raw::is_format_avail(formats::CF_DIBV5)
+        || raw::is_format_avail(formats::CF_BITMAP)
+        || (*PNG_FORMAT).is_some_and(raw::is_format_avail)
+}
+
+pub(crate) fn read_capture(
+    previous: &mut Option<i64>,
+    own_write: &Mutex<Option<i64>>,
+    ignored: &crate::clipboard::monitor::IgnoredApps,
+) -> CaptureAttempt {
+    use crate::clipboard::monitor::{Capture, Payload};
+    let Ok(mut own) = own_write.lock() else {
+        return CaptureAttempt::Retry(None);
+    };
+    let count = WindowsBridge.get_clipboard_change_count();
+    if count.is_some() && count == *previous {
+        return CaptureAttempt::Idle;
+    }
+    let Ok(guard) = Clipboard::new() else {
+        return CaptureAttempt::Retry(count);
+    };
+    let sequence = WindowsBridge.get_clipboard_change_count();
+    if sequence.is_some() && sequence == *previous {
+        return CaptureAttempt::Idle;
+    }
+    if sequence.is_some() && *own == sequence {
+        *own = None;
+        *previous = sequence;
+        return CaptureAttempt::Idle;
+    }
+    if sequence.is_some() && own.is_some() {
+        *own = None;
+    }
+    let source = WindowsBridge.get_active_app_id();
+    let Ok(apps) = ignored.0.lock() else {
+        return CaptureAttempt::Retry(sequence);
+    };
+    let skip = source
+        .as_ref()
+        .is_some_and(|id| apps.iter().any(|app| app.eq_ignore_ascii_case(id)));
+    drop(apps);
+    if skip {
+        *previous = sequence;
+        return CaptureAttempt::Idle;
+    }
+    match history_excluded() {
+        Ok(true) => {
+            *previous = sequence;
+            return CaptureAttempt::Idle;
+        }
+        Ok(false) => {}
+        Err(()) => return CaptureAttempt::Retry(sequence),
+    }
+
+    let mut payload = None;
+    if raw::is_format_avail(formats::CF_HDROP) {
+        let mut paths = Vec::new();
+        if raw::get_file_list(&mut paths).is_err() {
+            return CaptureAttempt::Retry(sequence);
+        }
+        if !paths.is_empty() {
+            payload = Some(Payload::Files(paths));
+        }
+    }
+    if payload.is_none() && raw::is_format_avail(formats::CF_UNICODETEXT) {
+        match read_unicode_text() {
+            Ok(Some(text)) => payload = Some(Payload::Text(text)),
+            Ok(None) => {}
+            Err(()) => return CaptureAttempt::Retry(sequence),
+        }
+    }
+    let has_image = payload.is_none() && has_supported_image_format();
+    let sequence = WindowsBridge.get_clipboard_change_count();
+    drop(guard);
+    drop(own);
+
+    let payload = match payload {
+        Some(payload) => Some(payload),
+        None if has_image => {
+            let Ok(mut clipboard) = arboard::Clipboard::new() else {
+                return CaptureAttempt::Retry(sequence);
+            };
+            let image = match clipboard.get_image() {
+                Ok(image) => Some(Payload::Image(image)),
+                Err(arboard::Error::ClipboardOccupied) => return CaptureAttempt::Retry(sequence),
+                Err(err) => {
+                    log::warn!("Could not read clipboard image: {err}");
+                    None
+                }
+            };
+            let latest = WindowsBridge.get_clipboard_change_count();
+            if latest != sequence {
+                return CaptureAttempt::Retry(latest);
+            }
+            image
+        }
+        None => None,
+    };
+
+    *previous = sequence;
+    match payload {
+        Some(payload) => CaptureAttempt::Captured(Capture {
+            sequence,
+            source,
+            payload,
+        }),
+        None => CaptureAttempt::Idle,
+    }
+}
+
 impl PlatformBridge for WindowsBridge {
     fn get_clipboard_change_count(&self) -> Option<i64> {
         raw::seq_num().map(|number| i64::from(number.get()))
-    }
-
-    fn is_sensitive_clipboard(&self) -> bool {
-        let (excluded, history) = *PRIVACY_FORMATS;
-        if excluded.is_some_and(raw::is_format_avail) {
-            return true;
-        }
-        let Some(history) = history.filter(|format| raw::is_format_avail(*format)) else {
-            return false;
-        };
-
-        // Fail closed if an application supplied an explicit history marker we cannot read.
-        let Ok(_clipboard) = Clipboard::new_attempts(5) else {
-            return true;
-        };
-        let mut value = [0u8; 4];
-        raw::get(history, &mut value).ok() != Some(4) || u32::from_le_bytes(value) == 0
-    }
-
-    fn read_file_paths(&self) -> Vec<String> {
-        if !raw::is_format_avail(formats::CF_HDROP) {
-            return Vec::new();
-        }
-        let Ok(_clipboard) = Clipboard::new_attempts(5) else {
-            return Vec::new();
-        };
-        let mut paths = Vec::new();
-        let _ = raw::get_file_list(&mut paths);
-        paths
     }
 
     fn write_file_path(&self, path: &str, app: &tauri::AppHandle) -> Result<(), String> {
@@ -322,8 +477,12 @@ impl PlatformBridge for WindowsBridge {
 
     fn get_active_app_id(&self) -> Option<String> {
         let owner = raw::get_owner().map_or(null_mut(), |owner| owner.as_ptr());
-        let pid = window_pid(owner).or_else(|| window_pid(unsafe { GetForegroundWindow() }))?;
+        let pid = window_pid(owner).or_else(|| self.foreground_app_pid())?;
         process_name(pid)
+    }
+
+    fn foreground_app_pid(&self) -> Option<u32> {
+        window_pid(unsafe { GetForegroundWindow() })
     }
 
     fn paste_target_app_id(&self) -> Option<String> {
