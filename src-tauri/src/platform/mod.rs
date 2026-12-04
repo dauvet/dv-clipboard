@@ -3,6 +3,17 @@ pub mod macos;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenCaptureResult {
+    pub text: Option<String>,
+    /// "accessibility" or "ocr"
+    pub source: Option<String>,
+    pub app_id: Option<String>,
+    pub needs_accessibility: bool,
+    pub needs_screen_recording: bool,
+}
+
 pub trait PlatformBridge: Send + Sync {
     /// Returns an OS-level change counter so we can skip reading clipboard data if unchanged.
     fn get_clipboard_change_count(&self) -> Option<i64>;
@@ -36,6 +47,18 @@ pub trait PlatformBridge: Send + Sync {
 
     /// Checks whether accessibility permissions are granted (macOS only; always true on Windows).
     fn has_accessibility_permission(&self) -> bool;
+
+    /// Triggers the native OS accessibility permission prompt if not yet granted.
+    fn request_accessibility_prompt(&self) -> bool;
+
+    /// Checks whether screen recording permission is granted (macOS only; always true on Windows).
+    fn has_screen_recording_permission(&self) -> bool;
+
+    /// Requests screen recording permission (macOS only; always true on Windows).
+    fn request_screen_recording_permission(&self) -> bool;
+
+    /// Reads text at the current mouse cursor via Accessibility API, falling back to OCR.
+    fn read_text_at_cursor(&self) -> Result<ScreenCaptureResult, String>;
 }
 
 pub fn create_platform_bridge() -> Box<dyn PlatformBridge> {

@@ -20,6 +20,7 @@ fn map_row(row: &Row) -> Result<ClipboardRecordDto> {
         image_width: row.get("image_width")?,
         image_height: row.get("image_height")?,
         is_pinned: row.get::<_, i64>("is_pinned")? != 0,
+        is_secure: row.get::<_, i64>("is_secure")? != 0,
         pin_order: row.get("pin_order")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
@@ -110,7 +111,7 @@ pub fn get_records(
     let mut sql = String::from(
         "SELECT id, content_type, content_text, content_image_thumb, content_image_path,
                 content_file_path, source_app, content_size, image_width, image_height,
-                is_pinned, pin_order, created_at, updated_at
+                is_pinned, is_secure, pin_order, created_at, updated_at
          FROM clipboard_records WHERE 1=1",
     );
 
@@ -168,7 +169,7 @@ pub fn get_record_by_id(conn: &Connection, id: i64) -> Result<Option<ClipboardRe
     conn.query_row(
         "SELECT id, content_type, content_text, content_image_thumb, content_image_path,
                 content_file_path, source_app, content_size, image_width, image_height,
-                is_pinned, pin_order, created_at, updated_at
+                is_pinned, is_secure, pin_order, created_at, updated_at
          FROM clipboard_records WHERE id = ?1",
         params![id],
         map_row,
@@ -184,7 +185,27 @@ pub fn toggle_pin(conn: &Connection, id: i64) -> Result<bool> {
     )?;
     let next = if current == 0 { 1 } else { 0 };
     conn.execute(
-        "UPDATE clipboard_records SET is_pinned = ?1 WHERE id = ?2",
+        "UPDATE clipboard_records
+         SET is_pinned = ?1,
+             is_secure = CASE WHEN ?1 = 0 THEN 0 ELSE is_secure END
+         WHERE id = ?2",
+        params![next, id],
+    )?;
+    Ok(next != 0)
+}
+
+pub fn toggle_secure(conn: &Connection, id: i64) -> Result<bool> {
+    let (is_pinned, is_secure): (i64, i64) = conn.query_row(
+        "SELECT is_pinned, is_secure FROM clipboard_records WHERE id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if is_pinned == 0 {
+        return Ok(false);
+    }
+    let next = if is_secure == 0 { 1 } else { 0 };
+    conn.execute(
+        "UPDATE clipboard_records SET is_secure = ?1 WHERE id = ?2",
         params![next, id],
     )?;
     Ok(next != 0)
@@ -258,6 +279,7 @@ mod tests {
                 image_width INTEGER,
                 image_height INTEGER,
                 is_pinned INTEGER NOT NULL DEFAULT 0,
+                is_secure INTEGER NOT NULL DEFAULT 0,
                 pin_order INTEGER,
                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                 updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -369,5 +391,74 @@ mod tests {
 
         // 1 pinned + 2 unpinned = 3 total
         assert_eq!(get_total_count(&conn).unwrap(), 3);
+    }
+
+    #[test]
+    fn toggle_secure_requires_pinned_and_resets_on_unpin() {
+        let conn = setup_mem_db();
+        let id = upsert_record(
+            &conn,
+            &NewClipboardRecord {
+                content_type: ContentType::Text,
+                content_text: Some("sk-secret-token-1234".into()),
+                content_image_thumb: None,
+                content_image_path: None,
+                content_file_path: None,
+                content_hash: hash_text("text", "sk-secret-token-1234"),
+                source_app: None,
+                content_size: 20,
+                image_width: None,
+                image_height: None,
+            },
+        )
+        .unwrap();
+
+        // Unpinned item cannot be secured
+        assert!(!toggle_secure(&conn, id).unwrap());
+        assert!(!get_record_by_id(&conn, id).unwrap().unwrap().is_secure);
+
+        // Pin then toggle secure on and off
+        assert!(toggle_pin(&conn, id).unwrap());
+        assert!(toggle_secure(&conn, id).unwrap());
+        assert!(get_record_by_id(&conn, id).unwrap().unwrap().is_secure);
+
+        // Unpinning resets is_secure
+        assert!(!toggle_pin(&conn, id).unwrap());
+        assert!(!get_record_by_id(&conn, id).unwrap().unwrap().is_secure);
+    }
+
+    #[test]
+    fn migration_adds_is_secure_to_legacy_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE clipboard_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content_type TEXT NOT NULL,
+                content_text TEXT,
+                content_image_thumb BLOB,
+                content_image_path TEXT,
+                content_file_path TEXT,
+                content_hash TEXT NOT NULL,
+                source_app TEXT,
+                content_size INTEGER NOT NULL DEFAULT 0,
+                image_width INTEGER,
+                image_height INTEGER,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                pin_order INTEGER,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            INSERT INTO clipboard_records (content_type, content_text, content_hash, is_pinned)
+            VALUES ('text', 'legacy-secret', 'legacy-hash', 1);",
+        )
+        .unwrap();
+
+        super::super::database::Database::run_migrations(&conn).unwrap();
+
+        let rec = get_record_by_id(&conn, 1).unwrap().unwrap();
+        assert!(rec.is_pinned);
+        assert!(!rec.is_secure);
+        assert!(toggle_secure(&conn, 1).unwrap());
+        assert!(get_record_by_id(&conn, 1).unwrap().unwrap().is_secure);
     }
 }

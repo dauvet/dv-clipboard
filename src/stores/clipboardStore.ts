@@ -22,6 +22,7 @@ interface ClipboardState {
   fetchMore: () => Promise<void>;
   fetchActions: () => Promise<void>;
   togglePin: (id: number) => Promise<void>;
+  toggleSecure: (id: number) => Promise<void>;
   deleteRecord: (id: number) => Promise<void>;
   selectRecord: (id: number, forceCopyOnly?: boolean) => Promise<void>;
   executeAction: (actionId: string, recordId: number) => Promise<void>;
@@ -142,6 +143,14 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
   togglePin: async (id) => {
     try {
       await api.togglePin(id);
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  toggleSecure: async (id) => {
+    try {
+      await api.toggleSecure(id);
     } catch (err) {
       set({ error: String(err) });
     }

@@ -64,6 +64,20 @@ pub fn toggle_pin(
 }
 
 #[tauri::command]
+pub fn toggle_secure(
+    app: AppHandle,
+    db: State<Database>,
+    id: i64,
+) -> Result<bool, String> {
+    let secure = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        repository::toggle_secure(&conn, id).map_err(|e| e.to_string())?
+    };
+    let _ = app.emit("clipboard-updated", ());
+    Ok(secure)
+}
+
+#[tauri::command]
 pub fn delete_record(app: AppHandle, db: State<Database>, id: i64) -> Result<(), String> {
     {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
@@ -244,10 +258,157 @@ pub fn open_accessibility_settings() -> Result<(), String> {
     if status.success() { Ok(()) } else { Err("Could not open Accessibility settings.".into()) }
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn open_screen_recording_settings() -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        .status().map_err(|e| e.to_string())?;
+    if status.success() { Ok(()) } else { Err("Could not open Screen Recording settings.".into()) }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn open_screen_recording_settings() -> Result<(), String> {
+    Ok(())
+}
+
 #[tauri::command]
 pub fn check_accessibility_permission() -> bool {
     let bridge = create_platform_bridge();
     bridge.has_accessibility_permission()
+}
+
+#[tauri::command]
+pub fn request_accessibility_prompt() -> bool {
+    create_platform_bridge().request_accessibility_prompt()
+}
+
+#[tauri::command]
+pub fn check_screen_recording_permission() -> bool {
+    create_platform_bridge().has_screen_recording_permission()
+}
+
+#[tauri::command]
+pub fn request_screen_recording_permission() -> bool {
+    create_platform_bridge().request_screen_recording_permission()
+}
+
+pub struct CapturePreviewState(pub std::sync::Mutex<Option<crate::platform::ScreenCaptureResult>>);
+
+#[tauri::command]
+pub fn get_capture_preview_data(
+    state: State<CapturePreviewState>,
+) -> Result<Option<crate::platform::ScreenCaptureResult>, String> {
+    let guard = state.0.lock().map_err(|e| e.to_string())?;
+    Ok(guard.clone())
+}
+
+fn open_or_update_capture_preview(
+    app: &AppHandle,
+    result: crate::platform::ScreenCaptureResult,
+) -> Result<(), String> {
+    {
+        let state = app.state::<CapturePreviewState>();
+        let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+        *guard = Some(result.clone());
+    }
+
+    if let Some(existing) = app.get_webview_window("capture-preview") {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        let _ = app.emit_to("capture-preview", "capture-preview-updated", &result);
+        return Ok(());
+    }
+
+    tauri::WebviewWindowBuilder::new(
+        app,
+        "capture-preview",
+        tauri::WebviewUrl::App("index.html?window=capture-preview".into()),
+    )
+    .title("Screen Text Capture")
+    .inner_size(520.0, 360.0)
+    .resizable(true)
+    .always_on_top(true)
+    .center()
+    .build()
+    .map_err(|e| format!("Failed to open capture preview window: {}", e))?;
+
+    Ok(())
+}
+
+pub fn trigger_capture_copy(app: AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bridge = create_platform_bridge();
+        let Ok(result) = bridge.read_text_at_cursor() else {
+            return;
+        };
+
+        if let Some(ref text) = result.text {
+            let _ = write_clipboard(&app, &*bridge, || set_text(text.clone()));
+            let db = app.state::<Database>();
+            let hash = crate::clipboard::dedup::hash_text("text", text);
+            let record = crate::clipboard::types::NewClipboardRecord {
+                content_type: ContentType::Text,
+                content_text: Some(text.clone()),
+                content_image_thumb: None,
+                content_image_path: None,
+                content_file_path: None,
+                content_hash: hash,
+                source_app: result.app_id.clone(),
+                content_size: text.len() as i64,
+                image_width: None,
+                image_height: None,
+            };
+            if let Ok(conn) = db.conn.lock() {
+                if repository::upsert_record(&conn, &record).is_ok() {
+                    if let Ok(settings) = load_settings(&conn) {
+                        let _ = crate::storage::cleanup::enforce_limits(&conn, &settings);
+                    }
+                    let _ = app.emit("clipboard-updated", ());
+                }
+            }
+        } else if result.needs_accessibility || result.needs_screen_recording {
+            if result.needs_accessibility {
+                let _ = bridge.request_accessibility_prompt();
+            }
+            if result.needs_screen_recording {
+                let _ = bridge.request_screen_recording_permission();
+            }
+            let _ = open_or_update_capture_preview(&app, result);
+        }
+    });
+}
+
+pub fn trigger_capture_preview(app: AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bridge = create_platform_bridge();
+        match bridge.read_text_at_cursor() {
+            Ok(result) => {
+                if result.needs_accessibility {
+                    let _ = bridge.request_accessibility_prompt();
+                }
+                if result.needs_screen_recording {
+                    let _ = bridge.request_screen_recording_permission();
+                }
+                if let Err(err) = open_or_update_capture_preview(&app, result) {
+                    log::error!("Capture preview failed: {err}");
+                }
+            }
+            Err(err) => {
+                let _ = open_or_update_capture_preview(
+                    &app,
+                    crate::platform::ScreenCaptureResult {
+                        text: Some(err),
+                        source: Some("error".into()),
+                        app_id: None,
+                        needs_accessibility: false,
+                        needs_screen_recording: false,
+                    },
+                );
+            }
+        }
+    });
 }
 
 #[tauri::command]

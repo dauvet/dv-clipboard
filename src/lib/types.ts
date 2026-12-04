@@ -14,6 +14,7 @@ export interface ClipboardRecord {
   imageWidth: number | null;
   imageHeight: number | null;
   isPinned: boolean;
+  isSecure: boolean;
   pinOrder: number | null;
   createdAt: string;
   updatedAt: string;
@@ -26,16 +27,27 @@ export interface ActionInfo {
   description: string;
 }
 
+export interface ScreenCaptureResult {
+  text: string | null;
+  source: "accessibility" | "ocr" | "error" | null;
+  appId: string | null;
+  needsAccessibility: boolean;
+  needsScreenRecording: boolean;
+}
+
 export interface AppSettings {
   maxRecords: number;
   maxAgeDays: number;
   hotkey: string;
   allAppsHotkey: string;
+  captureCopyHotkey: string;
+  capturePreviewHotkey: string;
   pasteMode: PasteMode;
   theme: "system" | "light" | "dark";
   showSourceApp: boolean;
   showTimestamp: boolean;
   htmlPreviewJavascript: boolean;
+  rememberScrollPosition: boolean;
   ignoredApps: string[];
   imageMaxThumbSize: number;
   cleanupIntervalMinutes: number;

@@ -31,3 +31,9 @@ export function getFileName(fullPath: string): string {
   const parts = normalized.split("/");
   return parts[parts.length - 1] || fullPath;
 }
+
+export function maskSecureText(text: string): string {
+  const chars = Array.from(text.trim());
+  if (chars.length <= 4) return "***";
+  return `${chars.slice(0, 2).join("")}***${chars.slice(-2).join("")}`;
+}

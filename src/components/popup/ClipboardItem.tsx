@@ -1,7 +1,8 @@
 import React from "react";
 import {
   Code2,
-  Copy,
+  Eye,
+  EyeOff,
   File,
   FileText,
   Image as ImageIcon,
@@ -14,6 +15,7 @@ import {
   formatBytes,
   formatRelativeTime,
   getFileName,
+  maskSecureText,
 } from "../../lib/utils";
 
 interface ClipboardItemProps {
@@ -27,14 +29,15 @@ interface ClipboardItemProps {
   onFilterApp: (app: string) => void;
   onHover: (index: number) => void;
   onTogglePin: (id: number) => void;
+  onToggleSecure: (id: number) => void;
   onDelete: (id: number) => void;
   onExecuteAction: (actionId: string, id: number) => void;
 }
 
 function ActionIcon({ icon }: { icon: string }) {
-  if (icon === "code") return <Code2 className="w-3.5 h-3.5" />;
-  if (icon === "file-text") return <FileText className="w-3.5 h-3.5" />;
-  return <Code2 className="w-3.5 h-3.5" />;
+  if (icon === "code") return <Code2 className="w-3 h-3" />;
+  if (icon === "file-text") return <FileText className="w-3 h-3" />;
+  return <Code2 className="w-3 h-3" />;
 }
 
 export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
@@ -49,6 +52,7 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
     onHover,
     onFilterApp,
     onTogglePin,
+    onToggleSecure,
     onDelete,
     onExecuteAction,
   }) => {
@@ -56,6 +60,7 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
 
     return (
       <div
+        data-record-id={record.id}
         onClick={() => onSelect(record.id)}
         onMouseEnter={() => onHover(index)}
         className={`group relative flex items-start gap-2.5 px-3 py-2 mx-1.5 my-0.5 rounded-lg cursor-pointer transition-colors ${
@@ -92,7 +97,9 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
         <div className="flex-1 min-w-0">
           {record.contentType === "text" && (
             <p className="text-[13px] leading-snug text-slate-800 dark:text-slate-100 line-clamp-2 break-all font-normal">
-              {record.contentText}
+              {record.isSecure && record.contentText !== null
+                ? maskSecureText(record.contentText)
+                : record.contentText}
             </p>
           )}
 
@@ -146,7 +153,7 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
 
         {/* Hover / Selected Actions */}
         <div
-          className={`shrink-0 flex items-center gap-0.5 transition-opacity ${
+          className={`shrink-0 grid grid-rows-2 grid-flow-col gap-0.5 self-center transition-opacity ${
             isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
           }`}
         >
@@ -159,22 +166,34 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
                 e.stopPropagation();
                 onExecuteAction(action.id, record.id);
               }}
-              className="p-1.5 rounded-md text-slate-500 hover:text-indigo-600 hover:bg-indigo-500/10 dark:text-slate-400 dark:hover:text-indigo-400 transition-colors"
+              className="p-1 rounded-md text-slate-500 hover:text-indigo-600 hover:bg-indigo-500/10 dark:text-slate-400 dark:hover:text-indigo-400 transition-colors"
             >
               <ActionIcon icon={action.icon} />
             </button>
           ))}
 
-          <button
-            title={record.contentType === "file" ? "Copy full path" : "Copy only"}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelect(record.id, true);
-            }}
-            className="p-1.5 rounded-md text-slate-500 hover:text-slate-800 hover:bg-slate-500/10 dark:text-slate-400 dark:hover:text-slate-200 transition-colors"
-          >
-            <Copy className="w-3.5 h-3.5" />
-          </button>
+          {record.isPinned && record.contentType === "text" && (
+            <button
+              title={record.isSecure ? "Security: Show text" : "Security: Hide text"}
+              aria-label={record.isSecure ? "Security: Show text" : "Security: Hide text"}
+              aria-pressed={record.isSecure}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSecure(record.id);
+              }}
+              className={`p-1 rounded-md transition-colors ${
+                record.isSecure
+                  ? "text-indigo-500 hover:bg-indigo-500/10 dark:text-indigo-400"
+                  : "text-slate-500 hover:text-indigo-500 hover:bg-indigo-500/10 dark:text-slate-400"
+              }`}
+            >
+              {record.isSecure ? (
+                <EyeOff className="w-3 h-3" />
+              ) : (
+                <Eye className="w-3 h-3" />
+              )}
+            </button>
+          )}
 
           <button
             title={record.isPinned ? "Unpin" : "Pin"}
@@ -182,13 +201,13 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
               e.stopPropagation();
               onTogglePin(record.id);
             }}
-            className={`p-1.5 rounded-md transition-colors ${
+            className={`p-1 rounded-md transition-colors ${
               record.isPinned
                 ? "text-amber-500 hover:bg-amber-500/10"
                 : "text-slate-500 hover:text-amber-500 hover:bg-amber-500/10 dark:text-slate-400"
             }`}
           >
-            <Pin className={`w-3.5 h-3.5 ${record.isPinned ? "fill-current" : ""}`} />
+            <Pin className={`w-3 h-3 ${record.isPinned ? "fill-current" : ""}`} />
           </button>
 
           <button
@@ -197,9 +216,9 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
               e.stopPropagation();
               onDelete(record.id);
             }}
-            className="p-1.5 rounded-md text-slate-500 hover:text-rose-500 hover:bg-rose-500/10 dark:text-slate-400 transition-colors"
+            className="p-1 rounded-md text-slate-500 hover:text-rose-500 hover:bg-rose-500/10 dark:text-slate-400 transition-colors"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-3 h-3" />
           </button>
         </div>
       </div>

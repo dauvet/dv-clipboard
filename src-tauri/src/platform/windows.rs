@@ -607,6 +607,22 @@ impl PlatformBridge for WindowsBridge {
     fn has_accessibility_permission(&self) -> bool {
         true
     }
+
+    fn request_accessibility_prompt(&self) -> bool {
+        true
+    }
+
+    fn has_screen_recording_permission(&self) -> bool {
+        true
+    }
+
+    fn request_screen_recording_permission(&self) -> bool {
+        true
+    }
+
+    fn read_text_at_cursor(&self) -> Result<super::ScreenCaptureResult, String> {
+        Err("Screen text capture at cursor is not yet implemented on Windows.".into())
+    }
 }
 
 #[cfg(test)]

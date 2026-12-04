@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
@@ -25,6 +25,40 @@ const FILTER_TABS: { label: string; value: ContentType | "all" }[] = [
   { label: "Files", value: "file" },
 ];
 const NO_ACTIONS: ActionInfo[] = [];
+const SCROLL_ANCHORS_STORAGE_KEY = "dv_clipboard_scroll_anchors";
+const MAX_SAVED_SCROLL_APPS = 50;
+
+function loadScrollAnchors(): Map<string, number> {
+  try {
+    const raw = window.localStorage.getItem(SCROLL_ANCHORS_STORAGE_KEY);
+    if (!raw) return new Map();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Map();
+    const entries: [string, number][] = [];
+    for (const item of parsed) {
+      if (
+        Array.isArray(item) &&
+        typeof item[0] === "string" &&
+        typeof item[1] === "number" &&
+        Number.isFinite(item[1])
+      ) {
+        entries.push([item[0], item[1]]);
+      }
+    }
+    return new Map(entries);
+  } catch {
+    return new Map();
+  }
+}
+
+function saveScrollAnchors(anchors: Map<string, number>) {
+  try {
+    const entries = Array.from(anchors.entries()).slice(-MAX_SAVED_SCROLL_APPS);
+    window.localStorage.setItem(SCROLL_ANCHORS_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore storage quota or serialization errors
+  }
+}
 
 export const PopupContainer: React.FC = () => {
   const {
@@ -46,6 +80,7 @@ export const PopupContainer: React.FC = () => {
     fetchActions,
     fetchMore,
     togglePin,
+    toggleSecure,
     deleteRecord,
     selectRecord,
     executeAction,
@@ -64,11 +99,61 @@ export const PopupContainer: React.FC = () => {
   const [appsOpen, setAppsOpen] = useState(false);
   const quickFilterRef = useRef<HTMLButtonElement>(null);
   const appTriggerRef = useRef<HTMLButtonElement>(null);
+  const rememberScrollPosition = settings?.rememberScrollPosition ?? false;
+  const activeAppKey = relatedApp ?? sourceApp ?? "__all__";
+
+  const scrollAnchorsRef = useRef<Map<string, number>>(loadScrollAnchors());
+  const pendingScrollRestoreRef = useRef(true);
+  const isRestoringScrollRef = useRef(false);
+  const activeAppKeyRef = useRef(activeAppKey);
+  activeAppKeyRef.current = activeAppKey;
+  const rememberScrollRef = useRef(rememberScrollPosition);
+  rememberScrollRef.current = rememberScrollPosition;
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
+
+  const captureCurrentScrollAnchor = useCallback((appKey: string) => {
+    if (!rememberScrollRef.current || searchQueryRef.current) return;
+    const container = listRef.current;
+    if (!container) return;
+
+    if (container.scrollTop <= 2) {
+      if (scrollAnchorsRef.current.delete(appKey)) {
+        saveScrollAnchors(scrollAnchorsRef.current);
+      }
+      return;
+    }
+
+    const containerTop = container.getBoundingClientRect().top;
+    const items = container.querySelectorAll<HTMLElement>("[data-record-id]");
+    for (const el of items) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > containerTop + 4) {
+        const recordId = Number(el.dataset.recordId);
+        if (Number.isFinite(recordId)) {
+          scrollAnchorsRef.current.delete(appKey);
+          scrollAnchorsRef.current.set(appKey, recordId);
+          saveScrollAnchors(scrollAnchorsRef.current);
+        }
+        return;
+      }
+    }
+  }, []);
+
+  const handleListScroll = useCallback(() => {
+    if (isRestoringScrollRef.current || pendingScrollRestoreRef.current || resolvingTarget || loading) {
+      return;
+    }
+    captureCurrentScrollAnchor(activeAppKeyRef.current);
+  }, [captureCurrentScrollAnchor, loading, resolvingTarget]);
+
   const chooseApp = useCallback((app: string | null, related = false) => {
+    captureCurrentScrollAnchor(activeAppKeyRef.current);
+    pendingScrollRestoreRef.current = true;
     setAppsOpen(false);
     setSourceApp(app, related);
     searchInputRef.current?.focus();
-  }, [setSourceApp]);
+  }, [captureCurrentScrollAnchor, setSourceApp]);
 
   // Initial load + event subscriptions
   useEffect(() => {
@@ -113,12 +198,14 @@ export const PopupContainer: React.FC = () => {
     const appWindow = getCurrentWebviewWindow();
     const unlistenFocus = appWindow.onFocusChanged(({ payload: focused }) => {
       if (focused) {
+        pendingScrollRestoreRef.current = true;
         setTimeout(() => {
           searchInputRef.current?.focus();
           searchInputRef.current?.select();
         }, 20);
         void applyDefaultAppFilter();
       } else {
+        captureCurrentScrollAnchor(activeAppKeyRef.current);
         targetRequest++;
         setTargetApp(null);
         setAppsOpen(false);
@@ -133,7 +220,56 @@ export const PopupContainer: React.FC = () => {
       void unlistenSettings.then((fn) => fn());
       void unlistenFocus.then((fn) => fn());
     };
-  }, [fetchActions, fetchRecords, fetchSettings, setSourceApp]);
+  }, [captureCurrentScrollAnchor, fetchActions, fetchRecords, fetchSettings, setSourceApp]);
+
+  useLayoutEffect(() => {
+    if (!pendingScrollRestoreRef.current || resolvingTarget || loading) return;
+    pendingScrollRestoreRef.current = false;
+
+    const container = listRef.current;
+    if (!container) return;
+
+    isRestoringScrollRef.current = true;
+    const finishRestore = () => {
+      requestAnimationFrame(() => {
+        isRestoringScrollRef.current = false;
+      });
+    };
+
+    if (!rememberScrollPosition || records.length === 0) {
+      container.scrollTop = 0;
+      setSelectedIndex(0);
+      finishRestore();
+      return;
+    }
+
+    const savedId = scrollAnchorsRef.current.get(activeAppKey);
+    if (savedId === undefined) {
+      container.scrollTop = 0;
+      setSelectedIndex(0);
+      finishRestore();
+      return;
+    }
+
+    const targetIndex = records.findIndex((record) => record.id === savedId);
+    if (targetIndex < 0) {
+      container.scrollTop = 0;
+      setSelectedIndex(0);
+      finishRestore();
+      return;
+    }
+
+    const targetEl = container.querySelector<HTMLElement>(`[data-record-id="${savedId}"]`);
+    if (targetEl) {
+      const containerTop = container.getBoundingClientRect().top;
+      const itemTop = targetEl.getBoundingClientRect().top;
+      container.scrollTop = Math.max(0, container.scrollTop + (itemTop - containerTop));
+    } else {
+      container.scrollTop = 0;
+    }
+    setSelectedIndex(targetIndex);
+    finishRestore();
+  }, [activeAppKey, loading, records, rememberScrollPosition, resolvingTarget, setSelectedIndex]);
 
   // Keyboard navigation
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -295,7 +431,7 @@ export const PopupContainer: React.FC = () => {
             )}
           </div>
         ) : (
-          <div ref={listRef} className="h-full overflow-y-auto overscroll-y-none py-1">
+          <div ref={listRef} onScroll={handleListScroll} className="h-full overflow-y-auto overscroll-y-none py-1">
             {records.map((record, index) => (
               <ClipboardItem
                 key={record.id}
@@ -309,6 +445,7 @@ export const PopupContainer: React.FC = () => {
                 onSelect={selectRecord}
                 onHover={setSelectedIndex}
                 onTogglePin={togglePin}
+                onToggleSecure={toggleSecure}
                 onDelete={deleteRecord}
                 onExecuteAction={executeAction}
               />

@@ -33,6 +33,31 @@ unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
 }
 
+unsafe extern "C" {
+    fn dv_has_screen_recording_permission() -> bool;
+    fn dv_request_screen_recording_permission() -> bool;
+    fn dv_request_accessibility_prompt() -> bool;
+    fn dv_free_cstr(ptr: *mut std::ffi::c_char);
+    fn dv_read_text_at_cursor(
+        out_text: *mut *mut std::ffi::c_char,
+        out_source: *mut *mut std::ffi::c_char,
+        out_app_id: *mut *mut std::ffi::c_char,
+        out_needs_accessibility: *mut bool,
+        out_needs_screen_recording: *mut bool,
+    );
+}
+
+unsafe fn take_cstr(ptr: *mut std::ffi::c_char) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    let s = unsafe { std::ffi::CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .into_owned();
+    unsafe { dv_free_cstr(ptr) };
+    Some(s)
+}
+
 fn front_window_monitor_point(pid: i32) -> Option<(f64, f64)> {
     let windows = copy_window_info(
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
@@ -231,6 +256,44 @@ impl PlatformBridge for MacOSBridge {
 
     fn has_accessibility_permission(&self) -> bool {
         unsafe { AXIsProcessTrusted() }
+    }
+
+    fn request_accessibility_prompt(&self) -> bool {
+        unsafe { dv_request_accessibility_prompt() }
+    }
+
+    fn has_screen_recording_permission(&self) -> bool {
+        unsafe { dv_has_screen_recording_permission() }
+    }
+
+    fn request_screen_recording_permission(&self) -> bool {
+        unsafe { dv_request_screen_recording_permission() }
+    }
+
+    fn read_text_at_cursor(&self) -> Result<super::ScreenCaptureResult, String> {
+        let mut text_ptr: *mut std::ffi::c_char = std::ptr::null_mut();
+        let mut source_ptr: *mut std::ffi::c_char = std::ptr::null_mut();
+        let mut app_ptr: *mut std::ffi::c_char = std::ptr::null_mut();
+        let mut needs_ax = false;
+        let mut needs_sr = false;
+
+        unsafe {
+            dv_read_text_at_cursor(
+                &mut text_ptr,
+                &mut source_ptr,
+                &mut app_ptr,
+                &mut needs_ax,
+                &mut needs_sr,
+            );
+        }
+
+        Ok(super::ScreenCaptureResult {
+            text: unsafe { take_cstr(text_ptr) },
+            source: unsafe { take_cstr(source_ptr) },
+            app_id: unsafe { take_cstr(app_ptr) },
+            needs_accessibility: needs_ax,
+            needs_screen_recording: needs_sr,
+        })
     }
 }
 

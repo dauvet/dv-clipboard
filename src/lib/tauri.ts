@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ActionInfo, AppSettings, ClipboardRecord, ContentType } from "./types";
+import type { ActionInfo, AppSettings, ClipboardRecord, ContentType, ScreenCaptureResult } from "./types";
 
 export const api = {
   getRecords: (params?: {
@@ -20,6 +20,8 @@ export const api = {
 
   togglePin: (id: number) => invoke<boolean>("toggle_pin", { id }),
 
+  toggleSecure: (id: number) => invoke<boolean>("toggle_secure", { id }),
+
   deleteRecord: (id: number) => invoke<void>("delete_record", { id }),
 
   clearHistory: (includePinned = false) =>
@@ -32,9 +34,18 @@ export const api = {
 
   getPopupContext: () => invoke<{ targetApp: string | null; filterByApp: boolean }>("get_popup_context"),
   openAccessibilitySettings: () => invoke<void>("open_accessibility_settings"),
+  openScreenRecordingSettings: () => invoke<void>("open_screen_recording_settings"),
 
   checkAccessibilityPermission: () =>
     invoke<boolean>("check_accessibility_permission"),
+  requestAccessibilityPrompt: () =>
+    invoke<boolean>("request_accessibility_prompt"),
+  checkScreenRecordingPermission: () =>
+    invoke<boolean>("check_screen_recording_permission"),
+  requestScreenRecordingPermission: () =>
+    invoke<boolean>("request_screen_recording_permission"),
+  getCapturePreviewData: () =>
+    invoke<ScreenCaptureResult | null>("get_capture_preview_data"),
 
   hidePopup: () => invoke<void>("hide_popup"),
 

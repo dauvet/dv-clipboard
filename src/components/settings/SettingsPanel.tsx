@@ -7,7 +7,7 @@ import { api } from "../../lib/tauri";
 import type { AppSettings, PasteMode } from "../../lib/types";
 import { useSettingsStore } from "../../stores/settingsStore";
 
-type ShortcutField = "hotkey" | "allAppsHotkey";
+type ShortcutField = "hotkey" | "allAppsHotkey" | "captureCopyHotkey" | "capturePreviewHotkey";
 
 export const SettingsPanel: React.FC = () => {
   const { settings, saving, fetchSettings, updateSettings } = useSettingsStore();
@@ -16,6 +16,7 @@ export const SettingsPanel: React.FC = () => {
   const recordingField = useRef<ShortcutField | null>(null);
   const [shortcutListenerReady, setShortcutListenerReady] = useState(false);
   const [hasAccessibility, setHasAccessibility] = useState<boolean | null>(null);
+  const [hasScreenRecording, setHasScreenRecording] = useState<boolean | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [ignoredInput, setIgnoredInput] = useState("");
@@ -58,9 +59,14 @@ export const SettingsPanel: React.FC = () => {
     void fetchSettings();
     if (isWindows) return;
     let mounted = true;
-    const refresh = () => void api.checkAccessibilityPermission().then((allowed) => {
-      if (mounted) setHasAccessibility(allowed);
-    }).catch((err) => { if (mounted) setSaveError(String(err)); });
+    const refresh = () => {
+      void api.checkAccessibilityPermission().then((allowed) => {
+        if (mounted) setHasAccessibility(allowed);
+      }).catch((err) => { if (mounted) setSaveError(String(err)); });
+      void api.checkScreenRecordingPermission().then((allowed) => {
+        if (mounted) setHasScreenRecording(allowed);
+      }).catch(() => {});
+    };
     refresh();
     window.addEventListener("focus", refresh);
     return () => {
@@ -243,6 +249,47 @@ export const SettingsPanel: React.FC = () => {
           </div>
         )}
 
+        {!isWindows && hasScreenRecording !== null && (
+          <div
+            className={`flex items-center justify-between p-3.5 rounded-xl border text-xs ${
+              hasScreenRecording
+                ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300"
+                : "bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300"
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              {hasScreenRecording ? (
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+              )}
+              <div>
+                <p className="font-medium">
+                  {hasScreenRecording
+                    ? "macOS Screen Recording Permission Granted"
+                    : "macOS Screen Recording Permission (OCR Fallback)"}
+                </p>
+                <p className="opacity-80 mt-0.5">
+                  {hasScreenRecording
+                    ? "Vision OCR fallback is active for images, canvas, and non-accessibility text."
+                    : "Enable Screen Recording so DV-Clipboard can OCR text from images when Accessibility has no text."}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => void (hasScreenRecording
+                ? api.checkScreenRecordingPermission().then(setHasScreenRecording)
+                : api.requestScreenRecordingPermission().then((ok) => {
+                    setHasScreenRecording(ok);
+                    if (!ok) void api.openScreenRecordingSettings();
+                  })).catch((err) => setSaveError(String(err)))}
+              className="px-2.5 py-1 rounded-md bg-white/60 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-800 font-medium shrink-0"
+            >
+              {hasScreenRecording ? "Recheck" : "Enable Screen Recording"}
+            </button>
+          </div>
+        )}
+
         {/* Shortcut & Behavior */}
         <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -252,6 +299,8 @@ export const SettingsPanel: React.FC = () => {
           {([
             ["hotkey", "Focused app shortcut", "Open history for the app you are using"],
             ["allAppsHotkey", "All apps shortcut", "Open the full clipboard history"],
+            ["captureCopyHotkey", "Capture text at cursor → Clipboard", "Read element text or OCR at cursor and copy to clipboard"],
+            ["capturePreviewHotkey", "Capture text at cursor → Preview", "Read element text or OCR at cursor and open preview window"],
           ] as const).map(([field, label, description]) => (
             <div key={field} className="flex items-center justify-between gap-3">
               <div>
@@ -295,6 +344,21 @@ export const SettingsPanel: React.FC = () => {
               <option value="copy">Copy to clipboard only</option>
             </select>
           </div>
+
+          <label className="flex items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <span className="text-sm font-medium">Remember Scroll Position Per App</span>
+              <p className="text-xs text-slate-500">
+                Restore the last visible item for each app when reopening the popup (off = always scroll to top)
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={draft.rememberScrollPosition ?? false}
+              onChange={(e) => setDraft({ ...draft, rememberScrollPosition: e.target.checked })}
+              className="w-4 h-4 shrink-0 accent-indigo-500"
+            />
+          </label>
         </section>
 
         {/* Storage & Retention Limits */}

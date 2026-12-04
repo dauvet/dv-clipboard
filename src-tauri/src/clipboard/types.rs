@@ -54,6 +54,7 @@ pub struct ClipboardRecordDto {
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
     pub is_pinned: bool,
+    pub is_secure: bool,
     pub pin_order: Option<i64>,
     pub created_at: String,
     pub updated_at: String,

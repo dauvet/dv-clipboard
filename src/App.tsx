@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { PopupContainer } from "./components/popup/PopupContainer";
+import { CapturePreviewWindow } from "./components/preview/CapturePreviewWindow";
 import { PreviewWindow } from "./components/preview/PreviewWindow";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { useSettingsStore } from "./stores/settingsStore";
@@ -37,6 +38,10 @@ function App() {
 
   if (windowType === "settings") {
     return <SettingsPanel />;
+  }
+
+  if (windowType === "capture-preview") {
+    return <CapturePreviewWindow />;
   }
 
   if (windowType === "preview") {

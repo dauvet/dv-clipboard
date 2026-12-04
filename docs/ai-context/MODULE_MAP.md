@@ -7,19 +7,22 @@
 | `src-tauri/Cargo.toml` | Crate native, dependency theo OS, profile release. | `src-tauri/Cargo.lock` |
 | `src-tauri/tauri.conf.json` | Cửa sổ main, dev/build hook và bundle. | `src-tauri/tauri.windows.conf.json` |
 | `src-tauri/capabilities/default.json` | Quyền Tauri theo label cửa sổ. | `src-tauri/tauri.conf.json` |
+| `src-tauri/build.rs` | Compile `macos_capture.m` trên macOS và link framework hệ thống (`Vision`, `ScreenCaptureKit`, `ApplicationServices`, `CoreGraphics`, `AppKit`). | `src-tauri/Cargo.toml`, `src-tauri/src/platform/macos_capture.m` |
 | `src-tauri/src/main.rs` | Entry point native gọi run(). | `src-tauri/src/lib.rs` |
-| `src-tauri/src/lib.rs` | Ghép DB, tray, hotkey, worker, registry và IPC handler. | `src-tauri/src/platform/mod.rs` |
+| `src-tauri/src/lib.rs` | Ghép DB, tray, 4 hotkey, worker, registry, `CapturePreviewState` và IPC handler. | `src-tauri/src/platform/mod.rs` |
 | `src/main.tsx` | Mount React vào root của WebView. | `index.html`, `src/App.tsx` |
-| `src/App.tsx` | Chọn popup/settings/preview và áp theme. | `src/stores/settingsStore.ts` |
+| `src/App.tsx` | Chọn popup/settings/preview/capture-preview và áp theme. | `src/stores/settingsStore.ts` |
 | `src/components/popup/PopupContainer.tsx` | Điều khiển danh sách, phím tắt và refresh từ event. | `src/components/popup/ClipboardItem.tsx`, `src/components/popup/SourceAppFilter.tsx`, `src/stores/clipboardStore.ts` |
-| `src/components/settings/SettingsPanel.tsx` | Hiển thị, chỉnh settings và trạng thái quyền. | `src/stores/settingsStore.ts`, `src/lib/tauri.ts` |
+| `src/components/settings/SettingsPanel.tsx` | Hiển thị, chỉnh settings (4 shortcut) và trạng thái quyền Accessibility/Screen Recording. | `src/stores/settingsStore.ts`, `src/lib/tauri.ts` |
 | `src/components/preview/PreviewWindow.tsx` | Tải record theo ID, render HTML/Markdown hoặc source. | `src/lib/tauri.ts` |
+| `src/components/preview/CapturePreviewWindow.tsx` | Hiển thị/sửa text đọc từ con trỏ chuột (AXUIElement/Vision OCR), copy và nhắc quyền OS. | `src/lib/tauri.ts`, `src/lib/types.ts` |
 | `src/stores/clipboardStore.ts` | State danh sách, phân trang, filter và thao tác chọn. | `src/lib/tauri.ts`, `src/lib/types.ts` |
 | `src/stores/settingsStore.ts` | Đọc/lưu settings và theo dõi trạng thái saving. | `src/lib/tauri.ts` |
 | `src/lib/tauri.ts` | Wrapper invoke có kiểu cho các command. | `src/lib/types.ts`, `src-tauri/src/lib.rs` |
 | `src-tauri/src/clipboard/monitor.rs` | Phát hiện thay đổi, lọc, phân loại và lưu clipboard. | `src-tauri/src/clipboard/dedup.rs`, `src-tauri/src/clipboard/types.rs`, `src-tauri/src/storage/repository.rs` |
-| `src-tauri/src/platform/mod.rs` | Khai báo PlatformBridge và factory theo OS. | `src-tauri/src/platform/windows.rs`, `src-tauri/src/platform/macos.rs` |
-| `src-tauri/src/commands/clipboard.rs` | IPC đọc lịch sử, pin, xóa, ghi clipboard và paste. | `src-tauri/src/platform/mod.rs`, `src-tauri/src/storage/repository.rs` |
+| `src-tauri/src/platform/mod.rs` | Khai báo PlatformBridge, `ScreenCaptureResult` và factory theo OS. | `src-tauri/src/platform/windows.rs`, `src-tauri/src/platform/macos.rs` |
+| `src-tauri/src/platform/macos_capture.m` | Đọc text tại con trỏ chuột trên macOS bằng `AXUIElement` (`AXManualAccessibility`) và fallback `ScreenCaptureKit` + `Vision` OCR. | `src-tauri/src/platform/macos.rs`, `src-tauri/build.rs` |
+| `src-tauri/src/commands/clipboard.rs` | IPC đọc lịch sử, pin, xóa, ghi clipboard, paste, đọc text tại con trỏ và kiểm tra/mở quyền OS. | `src-tauri/src/platform/mod.rs`, `src-tauri/src/storage/repository.rs` |
 | `src-tauri/src/storage/database.rs` | Khởi tạo database, bảng, index và thư mục ảnh. | `src-tauri/src/lib.rs` |
 | `src-tauri/src/storage/repository.rs` | Upsert, truy vấn, pin và xóa record. | `src-tauri/src/clipboard/types.rs`, `src-tauri/src/clipboard/dedup.rs` |
 | `src-tauri/src/storage/cleanup.rs` | Dọn record và ảnh theo tuổi/số lượng. | `src-tauri/src/settings/manager.rs` |

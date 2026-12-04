@@ -66,7 +66,7 @@ fn layout_popup(
 }
 
 static FILTER_POPUP_BY_APP: AtomicBool = AtomicBool::new(true);
-struct PopupHotkeys(Mutex<[Option<Shortcut>; 2]>);
+struct PopupHotkeys(Mutex<[Option<Shortcut>; 4]>);
 
 /// Opens the popup on the focused application's display, or the cursor display if focus is unavailable.
 pub fn toggle_popup(app: &AppHandle, from_tray: bool, filter_by_app: bool) {
@@ -172,12 +172,24 @@ pub fn run() {
                 return;
             };
             if pid != std::process::id() {
-                toggle_popup(app, false, index == 0);
+                match index {
+                    0 => toggle_popup(app, false, true),
+                    1 => toggle_popup(app, false, false),
+                    2 => commands::clipboard::trigger_capture_copy(app.clone()),
+                    3 => commands::clipboard::trigger_capture_preview(app.clone()),
+                    _ => {}
+                }
             } else if let Some(settings) = app.get_webview_window("settings")
                 && settings.is_focused().unwrap_or(false)
             {
                 // Registered shortcuts may reach this callback instead of WebView keydown.
-                let field = if index == 0 { "hotkey" } else { "allAppsHotkey" };
+                let field = match index {
+                    0 => "hotkey",
+                    1 => "allAppsHotkey",
+                    2 => "captureCopyHotkey",
+                    3 => "capturePreviewHotkey",
+                    _ => return,
+                };
                 let _ = app.emit_to("settings", "settings-shortcut-pressed", field);
             }
         }).build())
@@ -211,11 +223,20 @@ pub fn run() {
             registry.register(Box::new(PreviewMarkdownAction));
             app.manage(ActionRegistryState(Mutex::new(registry)));
 
+            app.manage(commands::clipboard::CapturePreviewState(Mutex::new(None)));
+
             app.manage(PopupHotkeys(Mutex::new([
                 initial_settings.hotkey.parse().ok(),
                 initial_settings.all_apps_hotkey.parse().ok(),
+                initial_settings.capture_copy_hotkey.parse().ok(),
+                initial_settings.capture_preview_hotkey.parse().ok(),
             ])));
-            for key in [&initial_settings.hotkey, &initial_settings.all_apps_hotkey] {
+            for key in [
+                &initial_settings.hotkey,
+                &initial_settings.all_apps_hotkey,
+                &initial_settings.capture_copy_hotkey,
+                &initial_settings.capture_preview_hotkey,
+            ] {
                 if let Err(err) = app.global_shortcut().register(key.as_str()) {
                     log::error!("Could not register shortcut {key}: {err}");
                 }
@@ -280,6 +301,7 @@ pub fn run() {
             commands::clipboard::get_record_by_id,
             commands::clipboard::get_records_count,
             commands::clipboard::toggle_pin,
+            commands::clipboard::toggle_secure,
             commands::clipboard::delete_record,
             commands::clipboard::clear_history,
             commands::clipboard::select_record,
@@ -287,7 +309,12 @@ pub fn run() {
             commands::clipboard::get_popup_context,
             #[cfg(target_os = "macos")]
             commands::clipboard::open_accessibility_settings,
+            commands::clipboard::open_screen_recording_settings,
             commands::clipboard::check_accessibility_permission,
+            commands::clipboard::request_accessibility_prompt,
+            commands::clipboard::check_screen_recording_permission,
+            commands::clipboard::request_screen_recording_permission,
+            commands::clipboard::get_capture_preview_data,
             commands::clipboard::hide_popup,
             commands::settings::get_settings,
             commands::settings::update_settings,

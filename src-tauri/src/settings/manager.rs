@@ -3,6 +3,15 @@ use serde::{Deserialize, Serialize};
 use tauri_plugin_global_shortcut::Shortcut;
 
 const ALL_APPS_HOTKEY: &str = "CmdOrCtrl+Alt+V";
+#[cfg(target_os = "macos")]
+const DEFAULT_CAPTURE_COPY_HOTKEY: &str = "CmdOrCtrl+Control+Shift+G";
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_CAPTURE_COPY_HOTKEY: &str = "CmdOrCtrl+Alt+Shift+G";
+
+#[cfg(target_os = "macos")]
+const DEFAULT_CAPTURE_PREVIEW_HOTKEY: &str = "CmdOrCtrl+Shift+G";
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_CAPTURE_PREVIEW_HOTKEY: &str = "Alt+Shift+G";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,12 +28,18 @@ pub struct AppSettings {
     pub hotkey: String,
     #[serde(default)]
     pub all_apps_hotkey: String,
+    #[serde(default)]
+    pub capture_copy_hotkey: String,
+    #[serde(default)]
+    pub capture_preview_hotkey: String,
     pub paste_mode: PasteMode,
     pub theme: String,
     pub show_source_app: bool,
     pub show_timestamp: bool,
     #[serde(default)]
     pub html_preview_javascript: bool,
+    #[serde(default)]
+    pub remember_scroll_position: bool,
     pub ignored_apps: Vec<String>,
     pub image_max_thumb_size: u32,
     pub cleanup_interval_minutes: u64,
@@ -37,11 +52,14 @@ impl Default for AppSettings {
             max_age_days: 30,
             hotkey: "CmdOrCtrl+Shift+V".to_string(),
             all_apps_hotkey: ALL_APPS_HOTKEY.into(),
+            capture_copy_hotkey: DEFAULT_CAPTURE_COPY_HOTKEY.into(),
+            capture_preview_hotkey: DEFAULT_CAPTURE_PREVIEW_HOTKEY.into(),
             paste_mode: PasteMode::Paste,
             theme: "system".to_string(),
             show_source_app: true,
             show_timestamp: true,
             html_preview_javascript: false,
+            remember_scroll_position: false,
             ignored_apps: Vec::new(),
             image_max_thumb_size: 200,
             cleanup_interval_minutes: 60,
@@ -64,10 +82,14 @@ mod tests {
         json.as_object_mut()
             .unwrap()
             .remove("htmlPreviewJavascript");
+        json.as_object_mut()
+            .unwrap()
+            .remove("rememberScrollPosition");
         json.as_object_mut().unwrap().remove("allAppsHotkey");
 
         let settings = settings_from_json(&json.to_string());
         assert!(!settings.html_preview_javascript);
+        assert!(!settings.remember_scroll_position);
         assert_eq!(settings.hotkey, original.hotkey);
         assert_eq!(settings.max_records, original.max_records);
         assert_ne!(
@@ -93,6 +115,12 @@ fn settings_from_json(json: &str) -> AppSettings {
         } else {
             ALL_APPS_HOTKEY.into()
         };
+    }
+    if settings.capture_copy_hotkey.is_empty() {
+        settings.capture_copy_hotkey = DEFAULT_CAPTURE_COPY_HOTKEY.into();
+    }
+    if settings.capture_preview_hotkey.is_empty() {
+        settings.capture_preview_hotkey = DEFAULT_CAPTURE_PREVIEW_HOTKEY.into();
     }
     settings
 }

@@ -50,6 +50,7 @@ impl Database {
                 image_width         INTEGER,
                 image_height        INTEGER,
                 is_pinned           INTEGER NOT NULL DEFAULT 0,
+                is_secure           INTEGER NOT NULL DEFAULT 0,
                 pin_order           INTEGER,
                 created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                 updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -75,6 +76,17 @@ impl Database {
             );
             ",
         )?;
+
+        let mut stmt = conn.prepare("PRAGMA table_info(clipboard_records)")?;
+        let has_is_secure = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .any(|name| name.map(|n| n == "is_secure").unwrap_or(false));
+        if !has_is_secure {
+            conn.execute(
+                "ALTER TABLE clipboard_records ADD COLUMN is_secure INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
 
         Ok(())
     }

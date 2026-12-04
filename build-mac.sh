@@ -14,10 +14,7 @@ case "$(uname -m)" in
   *) echo "[ERROR] Unsupported macOS architecture." >&2; exit 1 ;;
 esac
 
-target_dir="${CARGO_TARGET_DIR:-src-tauri/target}"
-mkdir -p "$target_dir"
-export CARGO_TARGET_DIR="$(cd -- "$target_dir" && pwd -P)"
-built_app="$CARGO_TARGET_DIR/$target/release/bundle/macos/DV-Clipboard.app"
+built_app="src-tauri/target/$target/release/bundle/macos/DV-Clipboard.app"
 output="$PWD/mac/DV-Clipboard.app"
 
 echo "[1/3] Checking build dependencies..."
@@ -40,10 +37,11 @@ staging="$(mktemp -d "$PWD/mac/.dv-clipboard.XXXXXX")"
 trap 'rm -rf -- "$staging"' EXIT
 staged_app="$staging/DV-Clipboard.app"
 ditto "$built_app" "$staged_app"
-if ! codesign --display "$staged_app" >/dev/null 2>&1; then
-  codesign --sign - "$staged_app"
+xattr -cr "$staged_app" >/dev/null 2>&1 || true
+if ! codesign --verify --deep --strict "$staged_app" >/dev/null 2>&1; then
+  codesign --force --deep --sign - "$staged_app"
 fi
-codesign --verify --deep "$staged_app"
+codesign --verify --deep --strict "$staged_app"
 rm -rf -- "$output"
 mv -- "$staged_app" "$output"
 printf '[SUCCESS] %s\n' "$output"

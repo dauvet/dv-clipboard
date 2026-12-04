@@ -27,6 +27,8 @@ If you see **Windows paste simulation not yet implemented**, quit DV-Clipboard f
 | --- | --- | --- |
 | **Ctrl+Shift+V** | **⌘⇧V** | Open focused app history from another app. |
 | **Ctrl+Alt+V** | **⌘⌥V** | Open all-app history from another app. |
+| **Ctrl+Alt+Shift+G** | **⌘⌃⇧G** | Capture text at cursor (Accessibility or OCR) and copy to clipboard. |
+| **Alt+Shift+G** | **⌘⇧G** | Capture text at cursor and open preview window. |
 | **↑ / ↓** | **↑ / ↓** | Move through the current results. |
 | **Enter** | **Enter** | Use the selected item according to the current paste mode. |
 | **Ctrl+Enter** or **Alt+Enter** | **⌘Enter** or **⌥Enter** | Copy the selected item to the clipboard. |
@@ -41,6 +43,10 @@ Select the file and click **Copy full path**, or press **Ctrl+Enter** on Windows
 Text items also have **Preview HTML** and **Preview Markdown** actions. Each opens a separate window with rendered and source views.
 
 HTML Preview blocks JavaScript by default. For HTML you trust, click **JS Off** in the preview toolbar to enable scripts for that window. Click **JS On** to stop scripts and reload the preview. Use **Settings → HTML Preview → Allow JavaScript** to change the default for previews without a window-specific choice. The isolated preview can run inline scripts and load HTTPS scripts. Markdown previews continue to render without executing scripts.
+
+### Capture text at cursor (macOS)
+
+Press **⌘⌃⇧G** to read text directly under the pointer and copy it to the clipboard (and DV-Clipboard history), or **⌘⇧G** to open a lightweight preview window with the captured text. DV-Clipboard reads UI elements via macOS Accessibility (including `AXManualAccessibility` for Chromium/Electron apps, while skipping password fields) and automatically falls back to fast **Vision OCR** on a compact region around the pointer when no accessibility text is available. Grant **Accessibility** and **Screen Recording** permissions in **Settings** for full coverage.
 
 ## History and privacy
 

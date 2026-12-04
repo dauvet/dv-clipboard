@@ -37,9 +37,21 @@ fn save_and_register(app: &AppHandle, new_settings: AppSettings) -> Result<AppSe
             .all_apps_hotkey
             .parse::<Shortcut>()
             .map_err(|err| format!("Invalid All apps shortcut: {err}"))?,
+        new_settings
+            .capture_copy_hotkey
+            .parse::<Shortcut>()
+            .map_err(|err| format!("Invalid Capture & Copy shortcut: {err}"))?,
+        new_settings
+            .capture_preview_hotkey
+            .parse::<Shortcut>()
+            .map_err(|err| format!("Invalid Capture & Preview shortcut: {err}"))?,
     ];
-    if desired[0].id() == desired[1].id() {
-        return Err("Focused app and All apps must use different shortcuts.".into());
+    for i in 0..desired.len() {
+        for j in (i + 1)..desired.len() {
+            if desired[i].id() == desired[j].id() {
+                return Err("All global shortcuts must be unique.".into());
+            }
+        }
     }
 
     let shortcuts = app.global_shortcut();
