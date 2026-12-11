@@ -12,10 +12,10 @@ use core_graphics::window::{
     copy_window_info, kCGNullWindowID, kCGWindowBounds, kCGWindowLayer,
     kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowOwnerPID,
 };
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2::{MainThreadMarker, rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{
     NSApplicationActivationOptions, NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL,
-    NSPasteboardTypeString, NSRunningApplication, NSWorkspace,
+    NSPasteboardTypeString, NSRunningApplication, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
 };
 use objc2_foundation::{NSArray, NSString, NSURL};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -27,6 +27,35 @@ const KVK_ANSI_V: CGKeyCode = 9;
 
 // Stores the PID of the frontmost app before DV-Clipboard popup steals focus
 static PREVIOUS_APP_PID: AtomicI32 = AtomicI32::new(0);
+
+pub(crate) fn configure_popup_spaces(
+    window: &tauri::WebviewWindow,
+    _main_thread: MainThreadMarker,
+) -> tauri::Result<()> {
+    let native = window.ns_window()?.cast::<NSWindow>();
+    // Tauri owns the live NSWindow and this setup runs before it is shown.
+    unsafe {
+        let window = &*native;
+        let mut behavior = window.collectionBehavior();
+        behavior.remove(
+            NSWindowCollectionBehavior::MoveToActiveSpace
+                | NSWindowCollectionBehavior::FullScreenPrimary
+                | NSWindowCollectionBehavior::FullScreenNone,
+        );
+        behavior.insert(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        if objc2::available!(macos = 13.0) {
+            behavior.remove(
+                NSWindowCollectionBehavior::Primary | NSWindowCollectionBehavior::Auxiliary,
+            );
+            behavior.insert(NSWindowCollectionBehavior::CanJoinAllApplications);
+        }
+        window.setCollectionBehavior(behavior);
+    }
+    Ok(())
+}
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {

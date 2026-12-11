@@ -196,7 +196,14 @@ pub fn run() {
         .setup(|app| {
             // Keep app out of macOS Dock (menu bar utility mode)
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                if let Some(popup) = app.get_webview_window("main") {
+                    let main_thread = objc2::MainThreadMarker::new()
+                        .expect("Tauri setup must run on the main thread");
+                    platform::macos::configure_popup_spaces(&popup, main_thread)?;
+                }
+            }
 
             let app_data_dir = app
                 .path()
@@ -220,6 +227,8 @@ pub fn run() {
             // Register extensible actions
             let mut registry = ActionRegistry::new();
             registry.register(Box::new(PreviewHtmlAction));
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            registry.register(Box::new(actions::preview_image::PreviewImageAction));
             registry.register(Box::new(PreviewMarkdownAction));
             app.manage(ActionRegistryState(Mutex::new(registry)));
 

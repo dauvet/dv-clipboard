@@ -73,6 +73,21 @@
   background: transparent;
   padding: 0;
 }
+.mermaid-staging {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+}
+.markdown-body .mermaid-diagram {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto 1em;
+  padding: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 8px;
+  background: white;
+}
 .markdown-body ul,
 .markdown-body ol {
   padding-left: 1.5em;

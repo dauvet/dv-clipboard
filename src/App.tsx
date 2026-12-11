@@ -1,10 +1,13 @@
-import { useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { PopupContainer } from "./components/popup/PopupContainer";
 import { CapturePreviewWindow } from "./components/preview/CapturePreviewWindow";
-import { PreviewWindow } from "./components/preview/PreviewWindow";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { useSettingsStore } from "./stores/settingsStore";
+
+const PreviewWindow = lazy(async () => ({
+  default: (await import("./components/preview/PreviewWindow")).PreviewWindow,
+}));
 
 function applyTheme(theme: "system" | "light" | "dark" | undefined) {
   const root = document.documentElement;
@@ -48,11 +51,13 @@ function App() {
     const mode = params.get("mode") === "html" ? "html" : "markdown";
     const recordId = Number(params.get("id") || "0");
     return (
-      <PreviewWindow
-        mode={mode}
-        recordId={recordId}
-        defaultHtmlPreviewJavascript={settings?.htmlPreviewJavascript === true}
-      />
+      <Suspense fallback={null}>
+        <PreviewWindow
+          mode={mode}
+          recordId={recordId}
+          defaultHtmlPreviewJavascript={settings?.htmlPreviewJavascript === true}
+        />
+      </Suspense>
     );
   }
 

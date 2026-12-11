@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import DOMPurify from "dompurify";
-import { marked } from "marked";
 import { Check, Code2, Copy, Eye, FileText } from "lucide-react";
 import { api } from "../../lib/tauri";
+import { MarkdownPreview } from "./MarkdownPreview";
 
 interface PreviewWindowProps {
   mode: "html" | "markdown";
@@ -54,11 +54,7 @@ export const PreviewWindow: React.FC<PreviewWindowProps> = ({ mode, recordId, de
   }, [copied]);
 
   const previewHtml = useMemo(() => {
-    if (!rawText) return "";
-    if (mode === "markdown") {
-      const rendered = marked.parse(rawText, { async: false }) as string;
-      return DOMPurify.sanitize(rendered);
-    }
+    if (mode !== "html" || !rawText) return "";
     if (htmlPreviewJavascript) {
       // Apply the policy before parsing the clipboard HTML in the isolated iframe.
       return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${SCRIPTED_PREVIEW_POLICY}"><meta name="referrer" content="no-referrer">${rawText}`;
@@ -168,10 +164,7 @@ export const PreviewWindow: React.FC<PreviewWindowProps> = ({ mode, recordId, de
             className="w-full h-full border-0 bg-white"
           />
         ) : (
-          <div
-            className="markdown-body p-6 max-w-3xl mx-auto select-text"
-            dangerouslySetInnerHTML={{ __html: previewHtml }}
-          />
+          <MarkdownPreview source={rawText} />
         )}
       </div>
     </div>

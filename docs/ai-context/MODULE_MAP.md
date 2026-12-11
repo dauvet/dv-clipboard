@@ -14,7 +14,10 @@
 | `src/App.tsx` | Chọn popup/settings/preview/capture-preview và áp theme. | `src/stores/settingsStore.ts` |
 | `src/components/popup/PopupContainer.tsx` | Điều khiển danh sách, phím tắt và refresh từ event. | `src/components/popup/ClipboardItem.tsx`, `src/components/popup/SourceAppFilter.tsx`, `src/stores/clipboardStore.ts` |
 | `src/components/settings/SettingsPanel.tsx` | Hiển thị, chỉnh settings (4 shortcut) và trạng thái quyền Accessibility/Screen Recording. | `src/stores/settingsStore.ts`, `src/lib/tauri.ts` |
-| `src/components/preview/PreviewWindow.tsx` | Tải record theo ID, render HTML/Markdown hoặc source. | `src/lib/tauri.ts` |
+| `src/components/preview/PreviewWindow.tsx` | Tải record theo ID, hiển thị HTML, Markdown hoặc source. | `src/lib/tauri.ts`, `src/components/preview/MarkdownPreview.tsx` |
+| `src/components/preview/MarkdownPreview.tsx` | Parse và sanitize Markdown, nhận diện mã Mermaid đứng riêng hoặc trong block, hiển thị sơ đồ dưới dạng ảnh SVG. | marked, DOMPurify, Mermaid |
+| `src/lib/mermaidElk.ts` | Tính bố cục ELK qua Web Worker dùng chung trong mỗi cửa sổ preview. | elkjs, `vite.config.ts` |
+| `build/mermaid-grammar.ts` | Tách bảng cú pháp tĩnh của Mermaid khỏi chunk parser trong production build. | TypeScript, `vite.config.ts` |
 | `src/components/preview/CapturePreviewWindow.tsx` | Hiển thị/sửa text đọc từ con trỏ chuột (AXUIElement/Vision OCR), copy và nhắc quyền OS. | `src/lib/tauri.ts`, `src/lib/types.ts` |
 | `src/stores/clipboardStore.ts` | State danh sách, phân trang, filter và thao tác chọn. | `src/lib/tauri.ts`, `src/lib/types.ts` |
 | `src/stores/settingsStore.ts` | Đọc/lưu settings và theo dõi trạng thái saving. | `src/lib/tauri.ts` |
@@ -30,3 +33,5 @@
 | `src-tauri/src/commands/settings.rs` | Mở settings, đổi shortcut, lưu và phát event. | `src-tauri/src/settings/manager.rs`, `src-tauri/src/storage/cleanup.rs` |
 | `src-tauri/src/commands/actions.rs` | Tra cứu và thực thi action theo record. | `src-tauri/src/actions/registry.rs` |
 | `src-tauri/src/actions/registry.rs` | Định nghĩa trait Action và danh mục action theo loại. | `src-tauri/src/actions/preview_html.rs`, `src-tauri/src/actions/preview_markdown.rs` |
+
+Action `preview_image` trong `src-tauri/src/actions/preview_image.rs` mở bản sao PNG kích thước gốc trong thư mục tạm bằng Preview (macOS) hoặc Paint (Windows). Bản sao có tên riêng mỗi lần mở để người dùng chỉnh sửa độc lập với ảnh lưu trong lịch sử.

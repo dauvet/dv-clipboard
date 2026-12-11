@@ -6,6 +6,7 @@ import {
   File,
   FileText,
   Image as ImageIcon,
+  Pencil,
   Pin,
   Trash2,
 } from "lucide-react";
@@ -35,6 +36,7 @@ interface ClipboardItemProps {
 }
 
 function ActionIcon({ icon }: { icon: string }) {
+  if (icon === "pencil") return <Pencil className="w-3 h-3" />;
   if (icon === "code") return <Code2 className="w-3 h-3" />;
   if (icon === "file-text") return <FileText className="w-3 h-3" />;
   return <Code2 className="w-3 h-3" />;
@@ -162,6 +164,7 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
             <button
               key={action.id}
               title={action.label}
+              aria-label={action.label}
               onClick={(e) => {
                 e.stopPropagation();
                 onExecuteAction(action.id, record.id);

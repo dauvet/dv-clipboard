@@ -40,6 +40,8 @@ If you see **Windows paste simulation not yet implemented**, quit DV-Clipboard f
 
 Select the file and click **Copy full path**, or press **Ctrl+Enter** on Windows or **⌘Enter** on macOS. Then paste into the text field. The clipboard contains the absolute path, including the filename and extension, such as `C:\Users\alex\Documents\Quarterly report.pdf` on Windows. In automatic paste mode, DV-Clipboard supplies both the plain-text path and the native file format accepted by Explorer or Finder.
 
+On an image item, click the pencil button **Preview** to edit a full-size temporary PNG in Preview on macOS or Microsoft Paint on Windows. Save a copy to your preferred folder to keep your edits.
+
 Text items also have **Preview HTML** and **Preview Markdown** actions. Each opens a separate window with rendered and source views.
 
 HTML Preview blocks JavaScript by default. For HTML you trust, click **JS Off** in the preview toolbar to enable scripts for that window. Click **JS On** to stop scripts and reload the preview. Use **Settings → HTML Preview → Allow JavaScript** to change the default for previews without a window-specific choice. The isolated preview can run inline scripts and load HTTPS scripts. Markdown previews continue to render without executing scripts.
