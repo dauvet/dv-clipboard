@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:win": "node scripts/build-win.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

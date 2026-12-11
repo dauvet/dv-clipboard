@@ -145,8 +145,31 @@ pub fn toggle_popup(app: &AppHandle, from_tray: bool, filter_by_app: bool) {
     let _ = window.set_focus();
 }
 
+#[cfg(target_os = "windows")]
+fn portable_data_dir() -> Option<std::path::PathBuf> {
+    let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let data_dir = exe_dir.join("data");
+    // Portable distributions ship an adjacent data directory. Existing installs
+    // and development runs continue using their normal per-user storage.
+    tempfile::NamedTempFile::new_in(&data_dir).ok()?;
+    Some(data_dir)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    let portable_data = portable_data_dir();
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+        if let Some(data_dir) = &portable_data {
+            let webview_dir = data_dir.join("webview");
+            if std::fs::create_dir_all(&webview_dir).is_ok() {
+                // SAFETY: called once at startup before spawning worker threads or WebView2.
+                unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview_dir); }
+            }
+        }
+    }
+
     let builder = tauri::Builder::default();
     #[cfg(target_os = "windows")]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -193,7 +216,7 @@ pub fn run() {
                 let _ = app.emit_to("settings", "settings-shortcut-pressed", field);
             }
         }).build())
-        .setup(|app| {
+        .setup(move |app| {
             // Keep app out of macOS Dock (menu bar utility mode)
             #[cfg(target_os = "macos")]
             {
@@ -205,6 +228,13 @@ pub fn run() {
                 }
             }
 
+            #[cfg(target_os = "windows")]
+            let app_data_dir = portable_data.clone().unwrap_or_else(|| {
+                app.path()
+                    .app_data_dir()
+                    .expect("Failed to resolve app data dir")
+            });
+            #[cfg(not(target_os = "windows"))]
             let app_data_dir = app
                 .path()
                 .app_data_dir()
@@ -213,9 +243,7 @@ pub fn run() {
 
             let initial_settings = {
                 let conn = db.conn.lock().expect("DB lock failed");
-                let s = load_settings(&conn).unwrap_or_default();
-                let _ = enforce_limits(&conn, &s);
-                s
+                load_settings(&conn).unwrap_or_default()
             };
 
             app.manage(db);
@@ -254,15 +282,18 @@ pub fn run() {
             // Start clipboard monitor thread
             start_clipboard_monitor(app.handle().clone(), ignore_flag);
 
-            // Start periodic TTL cleanup thread
+            // Start periodic TTL cleanup thread (initial pass deferred slightly so startup stays instant)
             let cleanup_handle = app.handle().clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(60 * 15));
-                let db = cleanup_handle.state::<Database>();
-                if let Ok(conn) = db.conn.lock() {
-                    if let Ok(s) = load_settings(&conn) {
-                        let _ = enforce_limits(&conn, &s);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
+                loop {
+                    let db = cleanup_handle.state::<Database>();
+                    if let Ok(conn) = db.conn.lock() {
+                        if let Ok(s) = load_settings(&conn) {
+                            let _ = enforce_limits(&conn, &s);
+                        }
                     }
+                    std::thread::sleep(Duration::from_secs(60 * 15));
                 }
             });
 

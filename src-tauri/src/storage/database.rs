@@ -1,5 +1,5 @@
 use rusqlite::{Connection, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub struct Database {
@@ -32,6 +32,11 @@ impl Database {
             conn: Mutex::new(conn),
             images_dir,
         })
+    }
+
+    /// Resolves a stored image path, falling back to `images_dir/<filename>` when a portable folder is moved.
+    pub fn resolve_image_path(&self, stored_path: &str) -> PathBuf {
+        resolve_image_in_dir(&self.images_dir, stored_path)
     }
 
     pub(super) fn run_migrations(conn: &Connection) -> Result<()> {
@@ -89,5 +94,53 @@ impl Database {
         }
 
         Ok(())
+    }
+}
+
+pub fn resolve_image_in_dir(images_dir: &Path, stored_path: &str) -> PathBuf {
+    let candidate = Path::new(stored_path);
+    if let Some(file_name) = candidate.file_name() {
+        let current = images_dir.join(file_name);
+        if candidate.is_relative() || current.is_file() {
+            return current;
+        }
+    }
+    candidate.to_path_buf()
+}
+
+pub fn remove_stored_image(conn: &Connection, stored_path: &str) {
+    let Some(db_dir) = conn
+        .path()
+        .filter(|path| !path.is_empty())
+        .and_then(|path| Path::new(path).parent())
+    else {
+        return;
+    };
+    if let Some(file_name) = Path::new(stored_path).file_name() {
+        let _ = std::fs::remove_file(db_dir.join("images").join(file_name));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn portable_copy_reads_and_deletes_its_own_image() {
+        let root = tempfile::tempdir().unwrap();
+        let original = Database::init(root.path().join("original")).unwrap();
+        let relocated = Database::init(root.path().join("relocated")).unwrap();
+        let old_image = original.images_dir.join("image.png");
+        let new_image = relocated.images_dir.join("image.png");
+        fs::write(&old_image, b"original").unwrap();
+        fs::write(&new_image, b"relocated").unwrap();
+
+        let stored_path = old_image.to_str().unwrap();
+        assert_eq!(relocated.resolve_image_path(stored_path), new_image);
+        let conn = relocated.conn.lock().unwrap();
+        remove_stored_image(&conn, stored_path);
+        assert!(!new_image.exists());
+        assert_eq!(fs::read(old_image).unwrap(), b"original");
     }
 }

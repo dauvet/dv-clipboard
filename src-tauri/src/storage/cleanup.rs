@@ -17,7 +17,7 @@ pub fn enforce_limits(conn: &Connection, settings: &AppSettings) -> Result<usize
         )?;
         let paths = stmt.query_map(params![modifier], |r| r.get::<_, String>(0))?;
         for p in paths.flatten() {
-            std::fs::remove_file(p).ok();
+            super::database::remove_stored_image(conn, &p);
         }
 
         total_deleted += conn.execute(
@@ -50,7 +50,7 @@ pub fn enforce_limits(conn: &Connection, settings: &AppSettings) -> Result<usize
                 )?;
                 let paths = stmt.query_map(params![excess], |r| r.get::<_, String>(0))?;
                 for p in paths.flatten() {
-                    std::fs::remove_file(p).ok();
+                    super::database::remove_stored_image(conn, &p);
                 }
             }
 

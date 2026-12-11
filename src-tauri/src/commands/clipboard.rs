@@ -168,7 +168,8 @@ fn select_record_blocking(app: AppHandle, id: i64, force_copy_only: Option<bool>
             set_text(record.content_text.unwrap_or_default())
         })?,
         ContentType::Image => {
-            let path = record.content_image_path.ok_or("Image path missing")?;
+            let stored_path = record.content_image_path.ok_or("Image path missing")?;
+            let path = db.resolve_image_path(&stored_path);
             let rgba = image::open(&path)
                 .map_err(|err| format!("Failed to open image: {err}"))?
                 .into_rgba8();

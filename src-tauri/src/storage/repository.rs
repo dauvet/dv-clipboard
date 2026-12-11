@@ -224,7 +224,7 @@ pub fn delete_record(conn: &Connection, id: i64) -> Result<()> {
     conn.execute("DELETE FROM clipboard_records WHERE id = ?1", params![id])?;
 
     if let Some(path) = image_path {
-        std::fs::remove_file(path).ok();
+        super::database::remove_stored_image(conn, &path);
     }
     Ok(())
 }
@@ -240,7 +240,7 @@ pub fn clear_history(conn: &Connection, include_pinned: bool) -> Result<usize> {
         let mut stmt = conn.prepare(query_paths)?;
         let paths = stmt.query_map([], |r| r.get::<_, String>(0))?;
         for p in paths.flatten() {
-            std::fs::remove_file(p).ok();
+            super::database::remove_stored_image(conn, &p);
         }
     }
 

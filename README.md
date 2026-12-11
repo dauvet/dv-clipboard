@@ -19,7 +19,7 @@ The app filter works together with text search and the content type tabs. Click 
 
 ### Update or troubleshoot Windows
 
-If you see **Windows paste simulation not yet implemented**, quit DV-Clipboard from the notification area, close any running development copy, and launch the current portable x64 executable. Check that **Settings** shows version **0.1.1** or later. Your clipboard history and settings remain in the same app data directory when upgrading.
+If you see **Windows paste simulation not yet implemented**, quit DV-Clipboard from the notification area, close any running development copy, and launch the current portable x64 executable. Check that **Settings** shows version **0.1.1** or later. Keep using the same storage mode when upgrading to retain your clipboard history and settings.
 
 ### Keyboard shortcuts
 
@@ -52,7 +52,7 @@ Press **⌘⌃⇧G** to read text directly under the pointer and copy it to the 
 
 ## History and privacy
 
-- History and settings are stored locally in `%APPDATA%\com.dvclipboard.app\dv_clipboard.db` on Windows or `~/Library/Application Support/com.dvclipboard.app/dv_clipboard.db` on macOS. The database contains text, thumbnails, file paths, and related metadata. Full-size PNGs are stored in the adjacent `images/` directory. File history references the original path.
+- The Windows portable package stores history and settings in `win/data/` alongside the executable. Standalone builds use `%APPDATA%\com.dvclipboard.app\dv_clipboard.db` on Windows or `~/Library/Application Support/com.dvclipboard.app/dv_clipboard.db` on macOS. The database contains text, thumbnails, file paths, and related metadata. Full-size PNGs are stored in the adjacent `images/` directory. File history references the original path.
 - By default, DV-Clipboard keeps up to 500 unpinned items and removes unpinned items 30 days after their last update. You can change either limit in Settings or set it to `0` to disable that limit. Pinned items are protected from automatic cleanup and **Clear Unpinned History**.
 - DV-Clipboard honors recognized macOS sensitive markers and Windows clipboard history opt-out formats. In **Settings → Ignored Apps**, enter comma-separated executable names on Windows (such as `KeePass.exe`) or bundle IDs on macOS (such as `com.bitwarden.desktop`).
 - Clipboard history is stored without application-level encryption. Previewed content can reference external resources, such as images.
@@ -82,10 +82,10 @@ The Tauri command starts Vite on port 1420 and launches the desktop app. Native 
 On Windows x64, run from the repository root after `npm ci`:
 
 ```powershell
-npm run tauri -- build --target x86_64-pc-windows-msvc
+npm run build:win
 ```
 
-Copy `src-tauri/target/x86_64-pc-windows-msvc/release/dv-clipboard.exe` to the Windows 11 x64 PC and double-click it. Look for the notification area icon or press **Ctrl+Shift+V**. Windows builds produce a standalone executable by default. History and settings use the current Windows user's app data directory, even when the executable is moved.
+You can also run `build-win.bat` from the repository root. Both commands export `win/dv-clipboard.exe` and `win/data/`. Move both together to carry your portable history and settings. A standalone executable without an adjacent writable `data/` folder uses the Windows user's app data directory.
 
 ### Build a macOS application bundle
 

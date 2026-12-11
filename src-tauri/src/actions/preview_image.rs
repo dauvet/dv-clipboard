@@ -1,7 +1,8 @@
 use super::registry::Action;
 use crate::clipboard::types::{ClipboardRecordDto, ContentType};
+use crate::storage::database::Database;
 use std::{fs::File, io, path::Path, process::Command};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 pub struct PreviewImageAction;
 
@@ -26,13 +27,13 @@ impl Action for PreviewImageAction {
         content_type == ContentType::Image
     }
 
-    fn execute(&self, record: &ClipboardRecordDto, _: &AppHandle) -> Result<(), String> {
+    fn execute(&self, record: &ClipboardRecordDto, app: &AppHandle) -> Result<(), String> {
         let source = record
             .content_image_path
             .as_ref()
             .ok_or("Image path missing")?;
-        let mut source =
-            File::open(source).map_err(|e| format!("Could not read clipboard image: {e}"))?;
+        let mut source = File::open(app.state::<Database>().resolve_image_path(source))
+            .map_err(|e| format!("Could not read clipboard image: {e}"))?;
         let mut copy = tempfile::Builder::new()
             .prefix("DV-Clipboard-")
             .suffix(".png")
