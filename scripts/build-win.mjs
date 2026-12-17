@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,19 @@ const targetDir = path.resolve(rootDir, process.env.CARGO_TARGET_DIR || "src-tau
 const releaseDir = path.join(targetDir, target, "release");
 const outDir = path.join(rootDir, "win");
 const dataDir = path.join(outDir, "data");
+const dependencies = path.join(rootDir, "node_modules");
+const lockStamp = path.join(dependencies, ".dv-clipboard-build-lock");
+const lockHash = createHash("sha256")
+  .update(fs.readFileSync(path.join(rootDir, "package-lock.json")))
+  .digest("hex");
+
+if (!fs.existsSync(lockStamp)
+    || fs.readFileSync(lockStamp, "utf8") !== lockHash
+    || !fs.existsSync(path.join(dependencies, ".bin", "tauri.cmd"))) {
+  console.log("Installing Windows build dependencies from package-lock.json...");
+  execSync("npm ci --include=dev", { cwd: rootDir, stdio: "inherit" });
+  fs.writeFileSync(lockStamp, lockHash);
+}
 
 console.log("Building DV-Clipboard (Windows x64 portable)...");
 execSync(`npm run tauri -- build --target ${target} --no-bundle`, {

@@ -4,7 +4,32 @@ use crate::storage::cleanup::enforce_limits;
 use crate::storage::database::Database;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+
+#[tauri::command]
+pub async fn get_run_at_login(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.autolaunch().is_enabled().map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn set_run_at_login(app: AppHandle, enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let startup = app.autolaunch();
+        if enabled {
+            startup.enable()
+        } else {
+            startup.disable()
+        }
+        .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
 
 #[tauri::command]
 pub fn get_settings(db: State<Database>) -> Result<AppSettings, String> {

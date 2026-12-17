@@ -172,7 +172,10 @@ pub fn run() {
 
     let builder = tauri::Builder::default();
     #[cfg(target_os = "windows")]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        if args.iter().any(|arg| arg == "--run-at-login") {
+            return;
+        }
         if let Some(window) = app.get_webview_window("main").filter(|win| win.is_visible().unwrap_or(false)) {
             let _ = window.set_focus();
         } else {
@@ -182,6 +185,10 @@ pub fn run() {
 
     builder
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--run-at-login"]),
+        ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, shortcut, event| {
             if event.state() != ShortcutState::Pressed {
                 return;
@@ -359,6 +366,8 @@ pub fn run() {
             commands::settings::get_settings,
             commands::settings::update_settings,
             commands::settings::open_settings_window,
+            commands::settings::get_run_at_login,
+            commands::settings::set_run_at_login,
             commands::actions::get_actions_for_type,
             commands::actions::execute_action,
         ])

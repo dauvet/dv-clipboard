@@ -11,10 +11,6 @@ where cargo.exe >nul 2>&1 || (
     echo [ERROR] Install Rust and Cargo first. 1>&2
     goto :failed
 )
-if not exist "node_modules\.bin\tauri.cmd" (
-    call npm.cmd ci || goto :failed
-)
-
 echo [2/2] Building and exporting DV-Clipboard for Windows x64...
 call npm.cmd run build:win || goto :failed
 popd

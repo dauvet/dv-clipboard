@@ -32,6 +32,7 @@ flowchart TD
 - Khi popup nhận focus, UI gọi `get_popup_context` để lấy app đã capture trước khi mở. Phím Focused app và tray bật lọc theo app này, gồm mục copy từ app hoặc từng paste vào app bằng DV-Clipboard. Phím All apps hoặc khi thiếu ID sẽ hiện lịch sử mọi app.
 
 - Settings mở qua command async từ popup hoặc task async từ menu tray. Worker tạo hoặc focus cửa sổ `settings` để UI thread tiếp tục xử lý message trong lúc WebView2 khởi tạo.
+- **Run at login** đọc và cập nhật đăng ký khởi động của hệ điều hành ngay khi đổi. Tauri Autostart dùng registry theo user trên Windows và LaunchAgent trên macOS. Trạng thái này nằm ngoài SQLite.
 - Bốn phím tắt toàn cục chỉ kích hoạt khi PID đang focus thuộc ứng dụng khác. Handler kiểm tra PID trước khi đổi cửa sổ, capture màn hình hoặc cập nhật đích paste.
 - Khi Settings đang focus, callback phím tắt đã đăng ký gửi `settings-shortcut-pressed` riêng tới cửa sổ Settings kèm tên field (`hotkey`, `allAppsHotkey`, `captureCopyHotkey`, `capturePreviewHotkey`). UI chỉ nhận tổ hợp vào ô đang ghi. Tổ hợp chưa đăng ký vẫn đi qua `keydown`.
 

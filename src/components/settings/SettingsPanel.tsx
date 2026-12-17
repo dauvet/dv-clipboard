@@ -21,6 +21,32 @@ export const SettingsPanel: React.FC = () => {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [ignoredInput, setIgnoredInput] = useState("");
   const [version, setVersion] = useState<string>();
+  const [runAtLogin, setRunAtLogin] = useState<boolean | null>(null);
+  const [changingRunAtLogin, setChangingRunAtLogin] = useState(false);
+  const [runAtLoginError, setRunAtLoginError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let disposed = false;
+    void api.getRunAtLogin().then((enabled) => {
+      if (!disposed) setRunAtLogin(enabled);
+    }).catch((err) => {
+      if (!disposed) setRunAtLoginError(String(err));
+    });
+    return () => { disposed = true; };
+  }, []);
+
+  const changeRunAtLogin = async (enabled: boolean) => {
+    setChangingRunAtLogin(true);
+    setRunAtLoginError(null);
+    try {
+      await api.setRunAtLogin(enabled);
+      setRunAtLogin(enabled);
+    } catch (err) {
+      setRunAtLoginError(String(err));
+    } finally {
+      setChangingRunAtLogin(false);
+    }
+  };
 
   const changeRecordingField = useCallback((field: ShortcutField | null) => {
     recordingField.current = field;
@@ -289,6 +315,26 @@ export const SettingsPanel: React.FC = () => {
             </button>
           </div>
         )}
+
+        <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+          <label className="flex items-center justify-between gap-4">
+            <span>
+              <span className="block text-sm font-medium">Run at login</span>
+              <span className="block text-xs text-slate-500">Start DV-Clipboard in the background when you sign in.</span>
+            </span>
+            <input
+              type="checkbox"
+              aria-label="Run at login"
+              checked={runAtLogin === true}
+              disabled={runAtLogin === null || changingRunAtLogin}
+              onChange={(event) => void changeRunAtLogin(event.currentTarget.checked)}
+              className="h-4 w-4 shrink-0 accent-indigo-600"
+            />
+          </label>
+          {runAtLoginError && (
+            <p role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-400">{runAtLoginError}</p>
+          )}
+        </section>
 
         {/* Shortcut & Behavior */}
         <section className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-4">

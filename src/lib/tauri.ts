@@ -55,6 +55,8 @@ export const api = {
     invoke<AppSettings>("update_settings", { newSettings }),
 
   openSettingsWindow: () => invoke<void>("open_settings_window"),
+  getRunAtLogin: () => invoke<boolean>("get_run_at_login"),
+  setRunAtLogin: (enabled: boolean) => invoke<void>("set_run_at_login", { enabled }),
 
   getActionsForType: (contentType: ContentType) =>
     invoke<ActionInfo[]>("get_actions_for_type", { contentType }),
