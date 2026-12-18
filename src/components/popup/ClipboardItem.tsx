@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Braces,
   Code2,
   Eye,
   EyeOff,
@@ -10,6 +11,7 @@ import {
   Pin,
   Trash2,
 } from "lucide-react";
+import { looksLikeJson } from "../../lib/json";
 import type { ActionInfo, ClipboardRecord } from "../../lib/types";
 import {
   formatAppName,
@@ -36,6 +38,7 @@ interface ClipboardItemProps {
 }
 
 function ActionIcon({ icon }: { icon: string }) {
+  if (icon === "braces") return <Braces className="w-3.5 h-3.5 text-indigo-500" />;
   if (icon === "pencil") return <Pencil className="w-3 h-3" />;
   if (icon === "code") return <Code2 className="w-3 h-3" />;
   if (icon === "file-text") return <FileText className="w-3 h-3" />;
@@ -58,6 +61,8 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
     onDelete,
     onExecuteAction,
   }) => {
+    const json = React.useMemo(() => record.contentType === "text" && !record.isSecure &&
+      looksLikeJson(record.contentText ?? ""), [record.contentType, record.contentText, record.isSecure]);
     const appName = formatAppName(record.sourceApp);
 
     return (
@@ -87,6 +92,10 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
           ) : record.contentType === "file" ? (
             <div className="w-7 h-7 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
               <File className="w-4 h-4" />
+            </div>
+          ) : json ? (
+            <div className="w-7 h-7 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 grid place-items-center">
+              <Braces className="size-4" />
             </div>
           ) : (
             <div className="w-7 h-7 rounded bg-slate-500/10 text-slate-500 dark:text-slate-400 flex items-center justify-center">
@@ -160,7 +169,7 @@ export const ClipboardItem: React.FC<ClipboardItemProps> = React.memo(
           }`}
         >
           {/* Dynamic Actions from ActionRegistry (e.g. Preview HTML / Preview Markdown for text) */}
-          {actions.map((action) => (
+          {actions.filter(action => action.id !== "preview_json" || json).map((action) => (
             <button
               key={action.id}
               title={action.label}

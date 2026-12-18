@@ -82,6 +82,7 @@ impl ActionRegistry {
 mod tests {
     use super::*;
     use crate::actions::preview_html::PreviewHtmlAction;
+    use crate::actions::preview_json::PreviewJsonAction;
     use crate::actions::preview_markdown::PreviewMarkdownAction;
 
     #[test]
@@ -89,11 +90,13 @@ mod tests {
         let mut reg = ActionRegistry::new();
         reg.register(Box::new(PreviewHtmlAction));
         reg.register(Box::new(PreviewMarkdownAction));
+        reg.register(Box::new(PreviewJsonAction));
 
         let text_actions = reg.get_actions_for(ContentType::Text);
-        assert_eq!(text_actions.len(), 2);
+        assert_eq!(text_actions.len(), 3);
         assert_eq!(text_actions[0].id, "preview_html");
         assert_eq!(text_actions[1].id, "preview_markdown");
+        assert_eq!(text_actions[2].id, "preview_json");
 
         assert!(reg.get_actions_for(ContentType::Image).is_empty());
         assert!(reg.get_actions_for(ContentType::File).is_empty());

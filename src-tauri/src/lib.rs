@@ -6,10 +6,10 @@ mod settings;
 mod storage;
 
 use actions::preview_html::PreviewHtmlAction;
+use actions::preview_json::PreviewJsonAction;
 use actions::preview_markdown::PreviewMarkdownAction;
 use actions::registry::ActionRegistry;
 use clipboard::monitor::{start_clipboard_monitor, ClipboardIgnoreFlag};
-use commands::actions::ActionRegistryState;
 use settings::manager::load_settings;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -265,7 +265,8 @@ pub fn run() {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             registry.register(Box::new(actions::preview_image::PreviewImageAction));
             registry.register(Box::new(PreviewMarkdownAction));
-            app.manage(ActionRegistryState(Mutex::new(registry)));
+            registry.register(Box::new(PreviewJsonAction));
+            app.manage(registry);
 
             app.manage(commands::clipboard::CapturePreviewState(Mutex::new(None)));
 

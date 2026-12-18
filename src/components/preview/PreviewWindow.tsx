@@ -4,8 +4,10 @@ import { Check, Code2, Copy, Eye, FileText } from "lucide-react";
 import { api } from "../../lib/tauri";
 import { MarkdownPreview } from "./MarkdownPreview";
 
+const JsonPreview = React.lazy(() => import("./JsonPreview"));
+
 interface PreviewWindowProps {
-  mode: "html" | "markdown";
+  mode: "html" | "markdown" | "json";
   recordId: number;
   defaultHtmlPreviewJavascript: boolean;
 }
@@ -77,6 +79,10 @@ export const PreviewWindow: React.FC<PreviewWindowProps> = ({ mode, recordId, de
     }
   };
 
+  if (mode === "json" && rawText !== null) {
+    return <JsonPreview source={rawText} />;
+  }
+
   return (
     <div className="h-screen w-screen flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Toolbar */}
@@ -87,7 +93,7 @@ export const PreviewWindow: React.FC<PreviewWindowProps> = ({ mode, recordId, de
           ) : (
             <FileText className="w-4 h-4 text-indigo-500" />
           )}
-          <span>{mode === "html" ? "HTML Preview" : "Markdown Preview"}</span>
+          <span>{mode === "html" ? "HTML Preview" : mode === "json" ? "JSON Preview" : "Markdown Preview"}</span>
           <span className="text-slate-400">· #{recordId}</span>
         </div>
 

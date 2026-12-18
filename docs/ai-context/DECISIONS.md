@@ -2,6 +2,7 @@
 
 | Phạm vi | Hành vi cần bảo toàn khi sửa | Bằng chứng |
 |---|---|---|
+| Mở preview trên Windows | Giữ `execute_action` bất đồng bộ và chạy action qua `spawn_blocking` để WebView2 xử lý sự kiện trên luồng UI. Nhả khóa DB trước khi mở cửa sổ. Chỉ worker thực thi action giữ khóa chống mở trùng, truy vấn danh sách action đọc registry trực tiếp. | `src-tauri/src/commands/actions.rs`, `src-tauri/src/lib.rs` |
 | Danh tính record | Unique index trên `content_hash`. Copy trùng cập nhật `updated_at` và nguồn mới nếu biết, giữ ID và pin. Hash ảnh mới phân biệt kích thước. Chỉ tái dùng hash pixel kiểu cũ khi width và height khớp. | `src-tauri/src/storage/database.rs`, `src-tauri/src/storage/repository.rs`, `src-tauri/src/clipboard/dedup.rs` |
 | Retention | TTL tính theo `updated_at`, giới hạn số lượng đếm riêng mục chưa pin. Mặc định 30 ngày/500 mục. Giá trị 0 vô hiệu từng giới hạn. Worker ngủ cố định 15 phút dù field `cleanup_interval_minutes` mặc định 60. | `src-tauri/src/storage/cleanup.rs`, `src-tauri/src/settings/manager.rs`, `src-tauri/src/lib.rs` |
 | Capture | Kiểm tra marker nhạy cảm và ignored apps trước khi đọc payload. Windows so tên app không phân biệt hoa thường, macOS so chính xác khi capture. Đồng bộ sequence giữa writer và monitor để tránh tự ghi lại. | `src-tauri/src/clipboard/monitor.rs`, `src-tauri/src/commands/clipboard.rs` |

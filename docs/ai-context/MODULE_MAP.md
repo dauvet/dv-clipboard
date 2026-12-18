@@ -14,7 +14,10 @@
 | `src/App.tsx` | Chọn popup/settings/preview/capture-preview và áp theme. | `src/stores/settingsStore.ts` |
 | `src/components/popup/PopupContainer.tsx` | Điều khiển danh sách, phím tắt và refresh từ event. | `src/components/popup/ClipboardItem.tsx`, `src/components/popup/SourceAppFilter.tsx`, `src/stores/clipboardStore.ts` |
 | `src/components/settings/SettingsPanel.tsx` | Hiển thị, chỉnh settings (4 shortcut) và trạng thái quyền Accessibility/Screen Recording. | `src/stores/settingsStore.ts`, `src/lib/tauri.ts` |
-| `src/components/preview/PreviewWindow.tsx` | Tải record theo ID, hiển thị HTML, Markdown hoặc source. | `src/lib/tauri.ts`, `src/components/preview/MarkdownPreview.tsx` |
+| `src/components/preview/PreviewWindow.tsx` | Tải record theo ID, chọn HTML, Markdown hoặc JSON. | `src/lib/tauri.ts`, `src/components/preview/MarkdownPreview.tsx` |
+| `src-tauri/src/actions/preview_json.rs` | Mở hoặc focus cửa sổ JSON theo ID. | `src-tauri/src/actions/registry.rs` |
+| `src/components/preview/JsonPreview.tsx` | Xem JSON, sửa bản nháp, tìm kiếm, thu gọn và copy theo chế độ hiển thị. | `src/components/preview/jsonEditor.ts`, `src/lib/json.ts`, `src/components/preview/json.css` |
+| `src/lib/jsonValidation.ts` | Kiểm tra JSON nghiêm ngặt, trả vị trí và thông báo lỗi đầu tiên trên văn bản đã chuẩn hóa LF. | `src/components/preview/JsonPreview.tsx`, `scripts/json-preview.test.mjs` |
 | `src/components/preview/MarkdownPreview.tsx` | Parse và sanitize Markdown, nhận diện mã Mermaid đứng riêng hoặc trong block, hiển thị sơ đồ dưới dạng ảnh SVG. | marked, DOMPurify, Mermaid |
 | `src/lib/mermaidElk.ts` | Tính bố cục ELK qua Web Worker dùng chung trong mỗi cửa sổ preview. | elkjs, `vite.config.ts` |
 | `build/mermaid-grammar.ts` | Tách bảng cú pháp tĩnh của Mermaid khỏi chunk parser trong production build. | TypeScript, `vite.config.ts` |

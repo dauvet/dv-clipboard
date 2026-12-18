@@ -1,0 +1,80 @@
+.json-preview {
+  --key: #1d4ed8;
+  --string: #047857;
+  --number: #b45309;
+  --bool: #9333ea;
+  --null: #be185d;
+  --gutter: #f8fafc;
+  --border: #e2e8f0;
+  --tint: #eef2ff;
+  --accent: #4338ca;
+  --muted: #64748b;
+}
+.dark .json-preview {
+  color-scheme: dark;
+  --key: #93c5fd;
+  --string: #6ee7b7;
+  --number: #fcd34d;
+  --bool: #c4b5fd;
+  --null: #f9a8d4;
+  --gutter: #0f172a;
+  --border: #1e293b;
+  --tint: #1e2850;
+  --accent: #a5b4fc;
+  --muted: #94a3b8;
+}
+.json-preview button { cursor: pointer; }
+.json-preview button:disabled { opacity: .45; cursor: default; }
+.json-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.json-tools svg { width: 15px; height: 15px; }
+.json-tools button:enabled:hover, .json-tools [aria-pressed=true] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.json-preview .cm-editor { height: 100%; outline: none; }
+.json-preview .cm-scroller {
+  font: 14px/1.7 "Cascadia Mono", Consolas, Menlo, monospace;
+  overflow: auto;
+}
+.json-preview .cm-content { padding: 14px 0; }
+.json-preview .cm-line { padding: 0 16px; }
+.json-preview .cm-gutters, .json-preview .cm-panels {
+  background: var(--gutter);
+  color: var(--muted);
+  border-color: var(--border);
+}
+.json-preview .cm-lineNumbers { min-width: 42px; font-size: 12px; }
+.json-preview .cm-foldGutter .cm-gutterElement { padding: 0 8px; }
+.json-preview .cm-foldGutter span {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  line-height: 1;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+}
+.json-preview .cm-foldGutter span:hover, .json-preview .cm-foldPlaceholder,
+.json-preview .cm-activeLineGutter, .json-preview .cm-activeLine {
+  background: var(--tint);
+  color: var(--accent);
+}
+.json-preview .cm-foldPlaceholder { margin: 0 5px; padding: 0 6px; border: none; }
+.json-preview .cm-searchMatch { background: #fbbf2466; }
+.json-preview .cm-searchMatch-selected { background: #fb923caa; }
+.json-preview .cm-search .cm-textfield { background: var(--gutter); color: inherit; }
+.json-preview .cm-search .cm-button { background: var(--tint); color: var(--accent); }
+.json-preview .cm-matchingBracket { outline: 1px solid currentColor; border-radius: 3px; }
+.json-preview [class*="json-depth-"] { font-weight: bold; }
+.json-depth-1 { color: var(--bool); }
+.json-depth-2 { color: var(--number); }
+.json-depth-3 { color: var(--key); }
+.json-depth-4 { color: var(--null); }
+.json-depth-5 { color: var(--string); }
+.json-depth-0 { color: var(--accent); }

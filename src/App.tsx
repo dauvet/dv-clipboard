@@ -48,7 +48,8 @@ function App() {
   }
 
   if (windowType === "preview") {
-    const mode = params.get("mode") === "html" ? "html" : "markdown";
+    const requested = params.get("mode");
+    const mode = requested === "html" || requested === "json" ? requested : "markdown";
     const recordId = Number(params.get("id") || "0");
     return (
       <Suspense fallback={null}>
